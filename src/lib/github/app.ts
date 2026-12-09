@@ -87,10 +87,22 @@ export async function publishGateCheck(token: string, check: GateCheck): Promise
   });
 }
 
-/** The PR's head commit as GitHub reports it now (not as a webhook snapshot). */
-export async function currentPullHeadSha(token: string, owner: string, repo: string, pullNumber: number): Promise<string> {
-  const pull = await github<{ head: { sha: string } }>(`/repos/${owner}/${repo}/pulls/${pullNumber}`, token);
-  return pull.head.sha;
+export interface ApiPull {
+  number: number;
+  state: "open" | "closed";
+  head: { sha: string; repo: { full_name: string } | null };
+  base: { repo: { full_name: string } };
+}
+
+/** The PR as GitHub reports it now (not as a webhook snapshot). */
+export async function getPull(token: string, owner: string, repo: string, pullNumber: number): Promise<ApiPull> {
+  return github<ApiPull>(`/repos/${owner}/${repo}/pulls/${pullNumber}`, token);
+}
+
+/** Open PRs whose head is this commit; covers check runs that arrive with an empty pull_requests list. */
+export async function openPullsForCommit(token: string, owner: string, repo: string, sha: string): Promise<number[]> {
+  const pulls = await github<{ number: number; state: string }[]>(`/repos/${owner}/${repo}/commits/${sha}/pulls`, token);
+  return pulls.filter((p) => p.state === "open").map((p) => p.number);
 }
 
 export interface ApiCheckRun {

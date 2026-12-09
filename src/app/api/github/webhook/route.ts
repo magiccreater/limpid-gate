@@ -1,42 +1,64 @@
 import {
-  currentPullHeadSha,
+  getPull,
   installationToken,
   listCheckRuns,
+  openPullsForCommit,
   publishGateCheck,
   readAppConfig,
 } from "@/lib/github/app";
 import { verifyWebhookSignature } from "@/lib/github/signature";
-import { decideGate, isTrusted, parseTrustedChecks } from "@/lib/gate/spike";
+import { reconcileGate, type GateGitHub } from "@/lib/gate/reconcile";
+import { isTrusted, parseTrustedChecks } from "@/lib/gate/spike";
 
 interface RepoRef {
   name: string;
   owner: { login: string };
 }
 
-interface PullRequestEvent {
-  action: string;
-  installation?: { id: number };
-  repository: RepoRef;
-  pull_request: { number: number; head: { sha: string } };
-}
-
-interface CheckRunEvent {
-  action: string;
-  installation?: { id: number };
-  repository: RepoRef;
-  check_run: {
-    name: string;
-    head_sha: string;
-    conclusion: string | null;
-    app: { id: number } | null;
-    pull_requests: { number: number; head: { sha: string } }[];
-  };
-}
-
 function log(event: Record<string, unknown>) {
   console.log(JSON.stringify({ source: "github-webhook", ...event }));
 }
 
+function gateGitHub(token: string, owner: string, repo: string): GateGitHub {
+  return {
+    async getPull(prNumber) {
+      const pull = await getPull(token, owner, repo, prNumber);
+      return {
+        number: pull.number,
+        state: pull.state,
+        headSha: pull.head.sha,
+        // A deleted fork has no head repo; treat it as a fork (fail-closed).
+        isFork: pull.head.repo?.full_name !== pull.base.repo.full_name,
+      };
+    },
+    async listCheckRuns(sha) {
+      return (await listCheckRuns(token, owner, repo, sha)).map((r) => ({
+        id: r.id,
+        name: r.name,
+        headSha: r.head_sha,
+        status: r.status,
+        conclusion: r.conclusion,
+        producerAppId: r.app?.id ?? null,
+      }));
+    },
+    async publish(sha, verdict) {
+      await publishGateCheck(token, {
+        owner,
+        repo,
+        headSha: sha,
+        conclusion: verdict.kind === "pending" ? null : verdict.kind === "pass" ? "success" : "failure",
+        title:
+          verdict.kind === "pass" ? "Fresh evidence passed" : verdict.kind === "fail" ? "Evidence failed" : "Waiting for fresh evidence",
+        summary: verdict.summary,
+      });
+    },
+  };
+}
+
+/**
+ * Every relevant event triggers the same reconcile step for the affected
+ * PRs, so delivery order and duplicate deliveries don't change the outcome.
+ */
 export async function POST(request: Request): Promise<Response> {
   const rawBody = await request.text();
   const secret = process.env.GITHUB_WEBHOOK_SECRET ?? "";
@@ -53,66 +75,44 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ error: "body must be JSON (set the webhook content type to application/json)" }, { status: 400 });
   }
   const installationId: number | undefined = payload.installation?.id;
-  if (!installationId) return Response.json({ ok: true, ignored: "no installation" });
+  const repository: RepoRef | undefined = payload.repository;
+  if (!installationId || !repository) return Response.json({ ok: true, ignored: "no installation or repository" });
 
   const config = readAppConfig();
+  const ourAppId = Number(config.appId);
+  const trusted = parseTrustedChecks(process.env.LIMPID_TRUSTED_CHECKS);
+  const owner = repository.owner.login;
+  const repo = repository.name;
+
+  let prNumbers: number[] = [];
+  let token: string | null = null;
 
   if (eventName === "pull_request") {
-    const event = payload as PullRequestEvent;
-    if (!["opened", "synchronize", "reopened"].includes(event.action)) {
-      return Response.json({ ok: true, ignored: event.action });
+    if (!["opened", "synchronize", "reopened", "edited"].includes(payload.action)) {
+      return Response.json({ ok: true, ignored: payload.action });
     }
-    const token = await installationToken(config, installationId);
-    await publishGateCheck(token, {
-      owner: event.repository.owner.login,
-      repo: event.repository.name,
-      headSha: event.pull_request.head.sha,
-      conclusion: null,
-      title: "Waiting for fresh evidence",
-      summary: `New revision ${event.pull_request.head.sha.slice(0, 7)}. Earlier evidence no longer counts.`,
-    });
-    log({ delivery, eventName, action: event.action, pr: event.pull_request.number, verdict: "pending" });
-    return Response.json({ ok: true });
+    prNumbers = [payload.pull_request.number];
+  } else if (eventName === "check_run") {
+    const run = payload.check_run;
+    // A trusted check starting (including a re-run) or finishing can change the verdict.
+    const relevant = ["created", "completed", "rerequested"].includes(payload.action);
+    if (!relevant || !isTrusted({ name: run.name, producerAppId: run.app?.id ?? null }, trusted)) {
+      return Response.json({ ok: true, ignored: "not a trusted check event" });
+    }
+    prNumbers = (run.pull_requests ?? []).map((p: { number: number }) => p.number);
+    if (prNumbers.length === 0) {
+      token = await installationToken(config, installationId);
+      prNumbers = await openPullsForCommit(token, owner, repo, run.head_sha);
+    }
+  } else {
+    return Response.json({ ok: true, ignored: eventName });
   }
 
-  if (eventName === "check_run") {
-    const event = payload as CheckRunEvent;
-    const run = event.check_run;
-    const trusted = parseTrustedChecks(process.env.LIMPID_TRUSTED_CHECKS);
-    if (event.action !== "completed" || !isTrusted({ name: run.name, producerAppId: run.app?.id ?? null }, trusted)) {
-      return Response.json({ ok: true, ignored: "not a completed trusted check" });
-    }
-    const owner = event.repository.owner.login;
-    const repo = event.repository.name;
-    const token = await installationToken(config, installationId);
-    // Fork PRs arrive with an empty pull_requests list: the gate then stays
-    // pending (fail-closed). The ledger design handles them properly.
-    for (const pr of run.pull_requests) {
-      // Judge the PR's head as GitHub reports it now, not the webhook snapshot,
-      // and decide from ALL trusted checks on that commit.
-      const headSha = await currentPullHeadSha(token, owner, repo, pr.number);
-      const runs = (await listCheckRuns(token, owner, repo, headSha)).map((r) => ({
-        id: r.id,
-        name: r.name,
-        headSha: r.head_sha,
-        status: r.status,
-        conclusion: r.conclusion,
-        producerAppId: r.app?.id ?? null,
-      }));
-      const verdict = decideGate(headSha, runs, trusted);
-      log({ delivery, eventName, pr: pr.number, check: run.name, verdict: verdict.kind });
-      await publishGateCheck(token, {
-        owner,
-        repo,
-        headSha,
-        conclusion: verdict.kind === "pending" ? null : verdict.kind === "pass" ? "success" : "failure",
-        title:
-          verdict.kind === "pass" ? "Fresh evidence passed" : verdict.kind === "fail" ? "Evidence failed" : "Waiting for fresh evidence",
-        summary: verdict.summary,
-      });
-    }
-    return Response.json({ ok: true });
+  token ??= await installationToken(config, installationId);
+  const gh = gateGitHub(token, owner, repo);
+  for (const prNumber of prNumbers) {
+    const result = await reconcileGate(gh, prNumber, trusted, ourAppId);
+    log({ delivery, eventName, action: payload.action, ...result });
   }
-
-  return Response.json({ ok: true, ignored: eventName });
+  return Response.json({ ok: true, prs: prNumbers.length });
 }
