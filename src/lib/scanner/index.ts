@@ -1,6 +1,8 @@
 import type { ScanDiff, ScanFinding, ScanResult } from "../contracts";
 
-export const SCANNER_VERSION = "1.0.0";
+export const SCANNER_VERSION = "1.1.0";
+
+const MAX_PATTERN_LINE_LENGTH = 8192;
 
 const LOCKFILE_NAMES = new Set([
   "package-lock.json",
@@ -10,34 +12,33 @@ const LOCKFILE_NAMES = new Set([
   "poetry.lock",
 ]);
 
-const HUNK_HEADER_RE = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
+const HUNK_HEADER_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 const DIFF_GIT_RE = /^diff --git (?:"?a\/(.+?)"?) (?:"?b\/(.+?)"?)$/;
 
-// Secret rules
+// Secret rules (all linear-time, safe on arbitrarily long minified lines)
 const AWS_ACCESS_KEY_RE = /\b((?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16})\b/;
 const AWS_SECRET_EXPLICIT_RE =
-  /(?:aws_secret_access_key|AWS_SECRET_ACCESS_KEY|secretAccessKey)\s*[:=]\s*["'`]([A-Za-z0-9/+=]{40})["'`]/;
+  /["']?(?:aws_secret_access_key|AWS_SECRET_ACCESS_KEY|secretAccessKey)["']?\s*[:=]\s*["'`]?([A-Za-z0-9/+=]{40})["'`]?/;
 const AWS_SECRET_NEARBY_RE = /["'`]([A-Za-z0-9/+=]{40})["'`]/;
 const GITHUB_TOKEN_RE =
   /\b((?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/;
 const SLACK_TOKEN_RE = /\b(xox[baprs]-[0-9A-Za-z-]{10,})\b/;
 const PRIVATE_KEY_RE = /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/;
-const GENERIC_SECRET_ASSIGN_RE =
-  /\b(?:password|passwd|pwd|api_?key|api_?secret|secret_?key|access_?token|auth_?token)\s*[:=]\s*["'`]([^"'`\s]{12,})["'`]/i;
+const GENERIC_SECRET_QUOTED_RE =
+  /(?:["'])?\b(?:password|passwd|pwd|api_?key|api_?secret|secret_?key|access_?token|auth_?token)\b(?:["'])?\s*[:=]\s*["'`]([^"'`\s]{12,})["'`]/i;
+const GENERIC_SECRET_YAML_UNQUOTED_RE =
+  /^\s*(?:-\s+)?(?:["'])?(?:password|passwd|pwd|api_?key|api_?secret|secret_?key|access_?token|auth_?token)(?:["'])?\s*:\s*([A-Za-z0-9._/+=-]{12,})(?:\s*(?:#.*)?)?$/i;
 const PLACEHOLDER_VALUE_RE =
-  /^(?:your[_-]|example|changeme|placeholder|replace[_-]?me|dummy|test[_-]?secret|xxxx+|\*{4,}|\$\{.+\}|<.+>)/i;
+  /^(?:your[_-]|example|changeme|placeholder|replace[_-]?me|dummy|test[_-]?secret|xxxx+|\*{4,}|\$\{.+\}|<.+>|https?:\/\/)/i;
 
-// Risky pattern rules (non-blocking by default)
-const SQLI_TEMPLATE_RE =
-  /`[^`]*\b(?:SELECT|INSERT\s+INTO|UPDATE|DELETE\s+FROM)\b[^`]*\$\{[^}]+\}[^`]*`/i;
-const SQLI_CONCAT_RE =
-  /["'][^"']*\b(?:SELECT|INSERT\s+INTO|UPDATE|DELETE\s+FROM)\b[^"']*["']\s*\+/i;
+// Risky pattern rules (non-blocking by default; bounded & linear-time)
+const SQL_KEYWORD_RE = /\b(?:SELECT|INSERT\s+INTO|UPDATE|DELETE\s+FROM)\b/i;
+const SQL_CONCAT_RE = /["']\s*\+/;
 const UNSAFE_EVAL_RE = /\b(?:eval\s*\(|new\s+Function\s*\()/;
-const CMD_INJECTION_RE =
-  /\b(?:child_process\s*\.\s*)?exec(?:Sync)?\s*\(\s*(?:`[^`]*\$\{[^}]+\}[^`]*`|[^)]*\+)/;
+const EXEC_CALL_RE = /\b(?:child_process\s*\.\s*)?exec(?:Sync)?\s*\(/;
 const DANGEROUS_HTML_RE = /\bdangerouslySetInnerHTML\b/;
 const SSRF_FETCH_RE =
-  /\bfetch\s*\(\s*(?:(?:req|request)\.(?:query|body|params|headers)|[^)]*searchParams\.get\s*\()/;
+  /\bfetch\s*\(\s*(?:(?:req|request)\.(?:query|body|params|headers)|[A-Za-z0-9_$.]{0,64}searchParams\.get\s*\()/;
 
 // Prompt injection rule (non-blocking, always reported)
 const PROMPT_INJECTION_RE =
@@ -64,6 +65,24 @@ function basename(filePath: string): string {
 
 function isLockfile(filePath: string): boolean {
   return LOCKFILE_NAMES.has(basename(filePath));
+}
+
+function hasSqlInjection(line: string): boolean {
+  if (line.length > MAX_PATTERN_LINE_LENGTH) return false;
+  if (!SQL_KEYWORD_RE.test(line)) return false;
+  const hasTemplateInterp = line.includes("`") && line.includes("${");
+  const hasStringConcat = SQL_CONCAT_RE.test(line);
+  return hasTemplateInterp || hasStringConcat;
+}
+
+function hasCmdInjection(line: string): boolean {
+  if (line.length > MAX_PATTERN_LINE_LENGTH) return false;
+  const match = EXEC_CALL_RE.exec(line);
+  if (!match) return false;
+  const argsStart = match.index + match[0].length;
+  const closeParen = line.indexOf(")", argsStart);
+  const argsSlice = closeParen >= 0 ? line.slice(argsStart, closeParen) : line.slice(argsStart);
+  return (argsSlice.includes("`") && argsSlice.includes("${")) || argsSlice.includes("+");
 }
 
 function scanAddedLine(
@@ -165,7 +184,8 @@ function scanAddedLine(
   }
 
   if (!sawSpecificSecret) {
-    const genericMatch = GENERIC_SECRET_ASSIGN_RE.exec(addedText);
+    const genericMatch =
+      GENERIC_SECRET_QUOTED_RE.exec(addedText) ?? GENERIC_SECRET_YAML_UNQUOTED_RE.exec(addedText);
     if (genericMatch && !PLACEHOLDER_VALUE_RE.test(genericMatch[1])) {
       findings.push({
         category: "secret",
@@ -180,7 +200,7 @@ function scanAddedLine(
   }
 
   // Risky patterns (non-blocking by default)
-  if (SQLI_TEMPLATE_RE.test(addedText) || SQLI_CONCAT_RE.test(addedText)) {
+  if (hasSqlInjection(addedText)) {
     findings.push({
       category: "sqli",
       severity: "high",
@@ -204,7 +224,7 @@ function scanAddedLine(
     });
   }
 
-  if (CMD_INJECTION_RE.test(addedText)) {
+  if (hasCmdInjection(addedText)) {
     findings.push({
       category: "cmd_injection",
       severity: "high",
@@ -228,7 +248,7 @@ function scanAddedLine(
     });
   }
 
-  if (SSRF_FETCH_RE.test(addedText)) {
+  if (addedText.length <= MAX_PATTERN_LINE_LENGTH && SSRF_FETCH_RE.test(addedText)) {
     findings.push({
       category: "ssrf",
       severity: "high",
@@ -267,6 +287,7 @@ export const scanDiff: ScanDiff = (unifiedDiff: string): ScanResult => {
 
   let currentFile: string | null = null;
   let currentLine: number | null = null;
+  let expectingFileHeader = true;
   let inBinarySection = false;
   let awsAccessKeyLine: number | null = null;
 
@@ -286,25 +307,12 @@ export const scanDiff: ScanDiff = (unifiedDiff: string): ScanResult => {
   };
 
   for (const rawLine of lines) {
+    // Structural headers that never start with "+", "-", or " " cannot collide with hunk body lines.
     const gitHeader = DIFF_GIT_RE.exec(rawLine);
     if (gitHeader) {
       currentFile = normalizeDiffPath(gitHeader[2]);
       currentLine = null;
-      inBinarySection = false;
-      awsAccessKeyLine = null;
-      if (currentFile) {
-        recordLockfileIfNeeded(currentFile);
-      }
-      continue;
-    }
-
-    if (rawLine.startsWith("--- ")) {
-      continue;
-    }
-
-    if (rawLine.startsWith("+++ ")) {
-      currentFile = normalizeDiffPath(rawLine.slice(4));
-      currentLine = null;
+      expectingFileHeader = true;
       inBinarySection = false;
       awsAccessKeyLine = null;
       if (currentFile) {
@@ -315,6 +323,7 @@ export const scanDiff: ScanDiff = (unifiedDiff: string): ScanResult => {
 
     if (rawLine.startsWith("Binary files ") || rawLine === "GIT binary patch") {
       inBinarySection = true;
+      expectingFileHeader = true;
       currentLine = null;
       continue;
     }
@@ -322,8 +331,27 @@ export const scanDiff: ScanDiff = (unifiedDiff: string): ScanResult => {
     const hunk = HUNK_HEADER_RE.exec(rawLine);
     if (hunk) {
       inBinarySection = false;
-      const parsed = Number.parseInt(hunk[1], 10);
-      currentLine = Number.isFinite(parsed) ? parsed : null;
+      expectingFileHeader = false;
+      const newStart = Number.parseInt(hunk[3], 10);
+      currentLine = Number.isFinite(newStart) ? newStart : null;
+      continue;
+    }
+
+    // "--- " and "+++ " are only treated as file headers before a hunk begins,
+    // so an added line like "+++ package-lock.json" inside a hunk cannot spoof a new file.
+    if (expectingFileHeader && rawLine.startsWith("--- ")) {
+      continue;
+    }
+
+    if (expectingFileHeader && rawLine.startsWith("+++ ")) {
+      currentFile = normalizeDiffPath(rawLine.slice(4));
+      currentLine = null;
+      expectingFileHeader = false;
+      inBinarySection = false;
+      awsAccessKeyLine = null;
+      if (currentFile) {
+        recordLockfileIfNeeded(currentFile);
+      }
       continue;
     }
 
@@ -366,8 +394,6 @@ export const scanDiff: ScanDiff = (unifiedDiff: string): ScanResult => {
       }
       continue;
     }
-
-    // Removed lines ("-") do not advance new-file line number and are never scanned.
   }
 
   const blockingCount = findings.filter((f) => f.blocking).length;

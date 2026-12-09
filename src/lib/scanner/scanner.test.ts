@@ -51,11 +51,13 @@ describe("scanDiff", () => {
     expect(result.findings[1].message).toContain("wJal…");
   });
 
-  it("detects GitHub, Slack, private key, and generic secret assignments", () => {
+  it("detects GitHub, Slack, private key, and generic secret assignments (including JSON and YAML)", () => {
     const ghToken = ["ghp", "1234567890abcdef1234567890abcdef1234"].join("_");
     const slackToken = ["xoxb", "123456789012", "123456789012", "abcdefghijklmnop"].join("-");
     const pemHeader = ["-----BEGIN", "RSA PRIVATE KEY-----"].join(" ");
     const genericPwd = "superSecretProdPassword99";
+    const jsonApiKey = "liveKey9876543210abcdef";
+    const yamlPwd = "yamlProdSecretValue42";
     const diff = [
       "diff --git a/src/secrets.ts b/src/secrets.ts",
       "--- a/src/secrets.ts",
@@ -66,21 +68,78 @@ describe("scanDiff", () => {
       `+const pem = "${pemHeader}";`,
       `+const password = "${genericPwd}";`,
       '+const placeholder = "YOUR_API_KEY_HERE";',
+      "diff --git a/config.json b/config.json",
+      "--- a/config.json",
+      "+++ b/config.json",
+      "@@ -1,0 +1,2 @@",
+      `+  "api_key": "${jsonApiKey}"`,
+      '+  "password": "changeme123456"',
+      "diff --git a/config.yml b/config.yml",
+      "--- a/config.yml",
+      "+++ b/config.yml",
+      "@@ -1,0 +1,2 @@",
+      `+password: ${yamlPwd}`,
+      "+api_key: placeholder_value_only",
     ].join("\n");
 
     const result = scanDiff(diff);
-    expect(result.findings.map((f) => f.ruleId)).toEqual([
-      "secret/github-token",
-      "secret/slack-token",
-      "secret/private-key",
-      "secret/generic-assignment",
+    expect(result.findings.map((f) => ({ file: f.filePath, rule: f.ruleId }))).toEqual([
+      { file: "src/secrets.ts", rule: "secret/github-token" },
+      { file: "src/secrets.ts", rule: "secret/slack-token" },
+      { file: "src/secrets.ts", rule: "secret/private-key" },
+      { file: "src/secrets.ts", rule: "secret/generic-assignment" },
+      { file: "config.json", rule: "secret/generic-assignment" },
+      { file: "config.yml", rule: "secret/generic-assignment" },
     ]);
-    expect(result.blockingCount).toBe(4);
+    expect(result.blockingCount).toBe(6);
     for (const finding of result.findings) {
       expect(finding.message).not.toContain(ghToken);
       expect(finding.message).not.toContain(slackToken);
       expect(finding.message).not.toContain(genericPwd);
+      expect(finding.message).not.toContain(jsonApiKey);
+      expect(finding.message).not.toContain(yamlPwd);
     }
+  });
+
+  it("cannot be bypassed by an added line starting with '++ package-lock.json'", () => {
+    const diff = [
+      "diff --git a/src/sneaky.ts b/src/sneaky.ts",
+      "--- a/src/sneaky.ts",
+      "+++ b/src/sneaky.ts",
+      "@@ -1,1 +1,3 @@",
+      " export const x = 1;",
+      "+++ package-lock.json",
+      '+export const leaked = "AKIAIOSFODNN7EXAMPLE";',
+    ].join("\n");
+
+    const result = scanDiff(diff);
+    expect(result.blockingCount).toBe(1);
+    expect(result.findings).toHaveLength(1);
+    expect(result.findings[0]).toMatchObject({
+      filePath: "src/sneaky.ts",
+      line: 3,
+      ruleId: "secret/aws-access-key",
+      blocking: true,
+    });
+  });
+
+  it("handles very long minified lines (360 KB) without stalling and still catches secrets", () => {
+    const hugePadding = "`SELECT ` + 'x' + ".repeat(20000); // ~360 KB
+    const diff = [
+      "diff --git a/dist/bundle.min.js b/dist/bundle.min.js",
+      "--- a/dist/bundle.min.js",
+      "+++ b/dist/bundle.min.js",
+      "@@ -1,0 +1,1 @@",
+      `+${hugePadding}const k="AKIAIOSFODNN7EXAMPLE";`,
+    ].join("\n");
+
+    const start = Date.now();
+    const result = scanDiff(diff);
+    const elapsedMs = Date.now() - start;
+
+    expect(elapsedMs).toBeLessThan(500);
+    expect(result.blockingCount).toBe(1);
+    expect(result.findings[0].ruleId).toBe("secret/aws-access-key");
   });
 
   it("detects risky patterns as non-blocking by default", () => {
