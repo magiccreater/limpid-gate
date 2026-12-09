@@ -1,36 +1,38 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Limpid Gate
 
-## Getting Started
+**Fresh, independent proof before AI-written code merges.**
 
-First, run the development server:
+Limpid Gate is a GitHub App that blocks AI-written pull requests until there is proof for the *exact* code being merged:
+
+- your CI results for that commit,
+- a deterministic security scan,
+- reviews from **two different model families** on Amazon Bedrock, neither of them the family that wrote the code.
+
+Any new push or policy change makes the old proof **stale**. Every merge leaves an append-only record of what approved which commit, and on what evidence.
+
+> Status: early build for the AWS **Amplify Your Ideas** competition (`#workplace-efficiency`).
+> Live preview: https://preview-mqfx--limpid-gate.amplify.app
+
+## Stack
+
+- Next.js 16 on **AWS Amplify Gen 3** (managed Postgres, sign-in)
+- **Amazon Bedrock** for the model reviewers
+- AWS Lambda for background review jobs
+
+## Develop
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm ci
+npm run dev        # http://localhost:3000
+npm run build
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Deploy (maintainers): `aws amplifygen3 deploy` deploys to the `preview` environment.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Origins
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+This project grew out of lessons from my earlier open-source local tool, [god-of-code-kit](https://github.com/magiccreater/god-of-code-kit). Limpid Gate is a new web application, built from scratch during the competition.
 
-## Learn More
+## License
 
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+[Apache-2.0](LICENSE)
