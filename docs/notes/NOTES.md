@@ -22,7 +22,7 @@
 
 ### Originality and Lineage
 
-Limpid Gate is a brand-new, built-from-scratch GitHub App and AWS Amplify Gen 3 web application created during the submission period in its own public Apache-2.0 repository (`magiccreater/limpid-gate`). The idea grew out of earlier local CLI experimentation (`god-of-code-kit`), where we saw first-hand how easy it is for an AI agent to edit code after a review or review its own diff. Limpid Gate turns that lesson into an independent, zero-code-execution GitHub App and web control plane built from scratch on Amplify Gen 3 and Amazon Bedrock.
+Limpid Gate is a new, standalone GitHub App and AWS Amplify Gen 3 web application built from scratch during the submission period in its own public Apache-2.0 repository (`magiccreater/limpid-gate`). We want to be upfront about prior art: **CodeRabbit already offers configurable pre-merge checks**, and our own earlier public repository (`god-of-code-kit`) **already documents revision-bound verification**. What is new in Limpid Gate is the **combination**: revision-bound CI evidence from pinned trusted producers, a cross-model review quorum that excludes the author's model family, and an append-only approve-vs-merge audit record—packaged as a standalone, zero-code-execution GitHub App on Amplify Gen 3 and Amazon Bedrock.
 
 - [ ] TODO: Add final link to the live Amplify Gen 3 production URL and demo PR.
 
@@ -34,7 +34,7 @@ Limpid Gate is a brand-new, built-from-scratch GitHub App and AWS Amplify Gen 3 
 
 ## (c) A Community Tip or Resource That Helped
 
-- **AWS Agent Toolkit (`aws-amplify` Gen 3 skill):** Using the Amplify Gen 3 skill directly inside our coding agents let us scaffold, configure Managed PostgreSQL with Row-Level Security, and deploy previews cleanly via `aws amplifygen3` without guessing outdated Gen 1/Gen 2 commands.
+- **AWS Agent Toolkit (`aws-amplify` Gen 3 skill):** Using the Amplify Gen 3 skill directly inside our coding agents let us scaffold and deploy previews cleanly via `aws amplifygen3` without guessing outdated Gen 1/Gen 2 commands. *(TODO: add notes on Managed PostgreSQL + Row-Level Security once the ledger migrations land.)*
 - **Two-agent cross-review workflow:** Splitting ownership cleanly across two different AI agents (Claude Code and Gemini/Antigravity) behind shared TypeScript contracts (`src/lib/contracts.ts`) and reviewing each other's PRs caught real, high-severity bugs before merge:
   - Gemini caught a multi-check gate bypass in Claude's PR #4 (where one passing trusted CI check could turn `limpid/gate` green even if another required check had failed).
   - Claude caught a diff-parser bypass in Gemini's PR #1 (where an added line starting with `++ package-lock.json` spoofed a lockfile header and hid subsequent secrets) plus a quadratic regex stall on 360 KB minified lines.
@@ -44,7 +44,7 @@ Limpid Gate is a brand-new, built-from-scratch GitHub App and AWS Amplify Gen 3 
 
 - **Ship the live Amplify URL on Day 1–2:** Retiring deployment risk early kept the whole team focused on real end-to-end behavior instead of last-minute hosting surprises.
 - **Keep pure logic isolated and unit-tested:** Making the diff scanner and model-family registry pure functions (no I/O, no network, no clock) made adversarial testing fast and deterministic.
-- **Cut scope ruthlessly for v1:** Deferring custom task boards, PM importers, public arbitrary-PR scanning, and cloud code runners kept the core gate sharp, auditable, and installable in under 2 minutes.
+- **Cut scope ruthlessly for v1:** Deferring custom task boards, PM importers, public arbitrary-PR scanning, and cloud code runners kept the core gate sharp and auditable. *(TODO: measure and record actual GitHub App install time.)*
 - [ ] TODO: Add final lessons from production load/cold-start checks and friend/beta repo install test.
 
 ## (e) Cost of Running the App
