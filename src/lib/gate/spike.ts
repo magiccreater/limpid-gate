@@ -1,6 +1,6 @@
 /**
  * Enforcement spike (Dec 2026): decide the `limpid/gate` check from GitHub
- * events alone, with no database. It proves GitHub blocks a merge after a
+ * state alone, with no database. It proves GitHub blocks a merge after a
  * push. It is replaced by the evidence ledger + outbox design in the plan.
  */
 
@@ -22,37 +22,50 @@ export function parseTrustedChecks(value: string | undefined): TrustedCheck[] {
     .filter((check) => Number.isInteger(check.appId) && check.appId > 0 && check.name.length > 0);
 }
 
-export interface CompletedCheckRun {
+export interface ObservedCheckRun {
+  id: number;
   name: string;
   headSha: string;
+  status: string;
   conclusion: string | null;
   producerAppId: number | null;
 }
 
 export type SpikeVerdict =
-  | { kind: "ignore"; reason: string }
+  | { kind: "pending"; summary: string }
   | { kind: "pass"; summary: string }
   | { kind: "fail"; summary: string };
 
+export function isTrusted(run: Pick<ObservedCheckRun, "name" | "producerAppId">, trusted: TrustedCheck[]): boolean {
+  return trusted.some((t) => t.appId === run.producerAppId && t.name === run.name);
+}
+
 /**
- * Judge one completed check run for a PR whose current head is `prHeadSha`.
- * Evidence counts only if it comes from a trusted producer AND is for the
- * PR's current head commit.
+ * Decide the gate for `headSha` from ALL check runs GitHub reports on it.
+ * Every trusted check must have a run from its pinned producer on exactly
+ * this commit, and the newest such run must have succeeded. A missing or
+ * running trusted check keeps the gate pending; any failure fails it.
+ * Untrusted runs and runs for other commits are ignored.
  */
-export function judgeCheckRun(run: CompletedCheckRun, prHeadSha: string, trusted: TrustedCheck[]): SpikeVerdict {
-  const isTrusted = trusted.some((t) => t.appId === run.producerAppId && t.name === run.name);
-  if (!isTrusted) return { kind: "ignore", reason: `untrusted check ${run.name} from app ${run.producerAppId}` };
-  if (run.headSha !== prHeadSha) {
-    return {
-      kind: "ignore",
-      reason: `stale evidence: ${run.headSha.slice(0, 7)} is not the PR head ${prHeadSha.slice(0, 7)}`,
-    };
+export function decideGate(headSha: string, runs: ObservedCheckRun[], trusted: TrustedCheck[]): SpikeVerdict {
+  const short = headSha.slice(0, 7);
+  if (trusted.length === 0) {
+    return { kind: "pending", summary: "No trusted checks are configured, so no evidence can count." };
   }
-  if (run.conclusion === "success") {
-    return { kind: "pass", summary: `Trusted check \`${run.name}\` passed on ${run.headSha.slice(0, 7)}.` };
+  const failed: string[] = [];
+  const waiting: string[] = [];
+  for (const want of trusted) {
+    const newest = runs
+      .filter((r) => r.headSha === headSha && r.name === want.name && r.producerAppId === want.appId)
+      .sort((a, b) => b.id - a.id)[0];
+    if (!newest || newest.status !== "completed") waiting.push(want.name);
+    else if (newest.conclusion !== "success") failed.push(`${want.name} (${newest.conclusion})`);
   }
-  return {
-    kind: "fail",
-    summary: `Trusted check \`${run.name}\` concluded \`${run.conclusion}\` on ${run.headSha.slice(0, 7)}.`,
-  };
+  if (failed.length > 0) {
+    return { kind: "fail", summary: `Trusted checks failed on ${short}: ${failed.join(", ")}.` };
+  }
+  if (waiting.length > 0) {
+    return { kind: "pending", summary: `Waiting for trusted checks on ${short}: ${waiting.join(", ")}.` };
+  }
+  return { kind: "pass", summary: `All trusted checks passed on ${short}: ${trusted.map((t) => t.name).join(", ")}.` };
 }

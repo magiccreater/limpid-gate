@@ -1,8 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { judgeCheckRun, parseTrustedChecks } from "./spike";
+import { decideGate, parseTrustedChecks, type ObservedCheckRun } from "./spike";
 
-const trusted = parseTrustedChecks("15368:verify");
 const head = "a".repeat(40);
+const old = "b".repeat(40);
+const two = parseTrustedChecks("15368:test,15368:lint");
+
+let nextId = 1;
+const run = (over: Partial<ObservedCheckRun>): ObservedCheckRun => ({
+  id: nextId++,
+  name: "test",
+  headSha: head,
+  status: "completed",
+  conclusion: "success",
+  producerAppId: 15368,
+  ...over,
+});
 
 describe("parseTrustedChecks", () => {
   it("parses pairs and drops malformed entries", () => {
@@ -14,24 +26,39 @@ describe("parseTrustedChecks", () => {
   });
 });
 
-describe("judgeCheckRun", () => {
-  it("passes a trusted success on the current head", () => {
-    const run = { name: "verify", headSha: head, conclusion: "success", producerAppId: 15368 };
-    expect(judgeCheckRun(run, head, trusted).kind).toBe("pass");
+describe("decideGate", () => {
+  it("passes only when every trusted check passed on the head commit", () => {
+    expect(decideGate(head, [run({ name: "test" }), run({ name: "lint" })], two).kind).toBe("pass");
   });
 
-  it("fails a trusted failure on the current head", () => {
-    const run = { name: "verify", headSha: head, conclusion: "failure", producerAppId: 15368 };
-    expect(judgeCheckRun(run, head, trusted).kind).toBe("fail");
+  it("does not pass when one trusted check passed and another failed (Gemini review, PR #4)", () => {
+    const verdict = decideGate(head, [run({ name: "test", conclusion: "failure" }), run({ name: "lint" })], two);
+    expect(verdict.kind).toBe("fail");
   });
 
-  it("ignores a check with the right name from another producer", () => {
-    const run = { name: "verify", headSha: head, conclusion: "success", producerAppId: 999 };
-    expect(judgeCheckRun(run, head, trusted).kind).toBe("ignore");
+  it("stays pending while a trusted check is missing or still running", () => {
+    expect(decideGate(head, [run({ name: "lint" })], two).kind).toBe("pending");
+    expect(decideGate(head, [run({ name: "lint" }), run({ name: "test", status: "in_progress", conclusion: null })], two).kind).toBe(
+      "pending",
+    );
+  });
+
+  it("ignores a same-named check from an untrusted producer", () => {
+    const runs = [run({ name: "test", producerAppId: 999 }), run({ name: "lint" })];
+    expect(decideGate(head, runs, two).kind).toBe("pending");
   });
 
   it("ignores evidence for an older commit", () => {
-    const run = { name: "verify", headSha: "b".repeat(40), conclusion: "success", producerAppId: 15368 };
-    expect(judgeCheckRun(run, head, trusted).kind).toBe("ignore");
+    const runs = [run({ name: "test", headSha: old }), run({ name: "lint", headSha: old })];
+    expect(decideGate(head, runs, two).kind).toBe("pending");
+  });
+
+  it("uses the newest run of a check: a failing re-run after a pass fails the gate", () => {
+    const runs = [run({ name: "test" }), run({ name: "lint" }), run({ name: "test", conclusion: "failure" })];
+    expect(decideGate(head, runs, two).kind).toBe("fail");
+  });
+
+  it("stays pending when nothing is trusted", () => {
+    expect(decideGate(head, [run({})], []).kind).toBe("pending");
   });
 });

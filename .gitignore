@@ -44,6 +44,3 @@ next-env.d.ts
 # Amplify local backend state
 /.secrets/
 amplify.local.json
-
-.secrets/
-/amplify.local.json

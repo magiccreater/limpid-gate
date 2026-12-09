@@ -86,3 +86,27 @@ export async function publishGateCheck(token: string, check: GateCheck): Promise
     }),
   });
 }
+
+/** The PR's head commit as GitHub reports it now (not as a webhook snapshot). */
+export async function currentPullHeadSha(token: string, owner: string, repo: string, pullNumber: number): Promise<string> {
+  const pull = await github<{ head: { sha: string } }>(`/repos/${owner}/${repo}/pulls/${pullNumber}`, token);
+  return pull.head.sha;
+}
+
+export interface ApiCheckRun {
+  id: number;
+  name: string;
+  head_sha: string;
+  status: string;
+  conclusion: string | null;
+  app: { id: number } | null;
+}
+
+/** All check runs GitHub reports on a commit (first 100; enough for the spike). */
+export async function listCheckRuns(token: string, owner: string, repo: string, sha: string): Promise<ApiCheckRun[]> {
+  const result = await github<{ check_runs: ApiCheckRun[] }>(
+    `/repos/${owner}/${repo}/commits/${sha}/check-runs?per_page=100&filter=all`,
+    token,
+  );
+  return result.check_runs;
+}
