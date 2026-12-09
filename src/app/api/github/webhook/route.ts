@@ -27,12 +27,14 @@ function gateGitHub(token: string, owner: string, repo: string): GateGitHub {
         number: pull.number,
         state: pull.state,
         headSha: pull.head.sha,
+        // Compare ids, not names: names change on rename and differ in case.
         // A deleted fork has no head repo; treat it as a fork (fail-closed).
-        isFork: pull.head.repo?.full_name !== pull.base.repo.full_name,
+        isFork: pull.head.repo?.id !== pull.base.repo.id,
       };
     },
     async listCheckRuns(sha) {
-      return (await listCheckRuns(token, owner, repo, sha)).map((r) => ({
+      const list = await listCheckRuns(token, owner, repo, sha);
+      const runs = list.runs.map((r) => ({
         id: r.id,
         name: r.name,
         headSha: r.head_sha,
@@ -40,6 +42,7 @@ function gateGitHub(token: string, owner: string, repo: string): GateGitHub {
         conclusion: r.conclusion,
         producerAppId: r.app?.id ?? null,
       }));
+      return { runs, complete: list.complete, totalCount: list.totalCount };
     },
     async publish(sha, verdict) {
       await publishGateCheck(token, {
@@ -95,6 +98,9 @@ export async function POST(request: Request): Promise<Response> {
   } else if (eventName === "check_run") {
     const run = payload.check_run;
     // A trusted check starting (including a re-run) or finishing can change the verdict.
+    // On "rerequested", GitHub usually still lists the previous run as completed
+    // until the new run's "created" event arrives, so that event alone may not
+    // flip the gate to pending. We reconcile on all three; "created" does the flip.
     const relevant = ["created", "completed", "rerequested"].includes(payload.action);
     if (!relevant || !isTrusted({ name: run.name, producerAppId: run.app?.id ?? null }, trusted)) {
       return Response.json({ ok: true, ignored: "not a trusted check event" });

@@ -15,6 +15,8 @@ class FakeGitHub implements GateGitHub {
   pull: PullSnapshot = { number: 1, state: "open", headSha: A, isFork: false };
   /** Runs before each publish lands, to simulate something changing mid-flight. */
   beforePublish: (() => void) | null = null;
+  /** Simulates GitHub reporting more runs than the client could read. */
+  truncated = false;
 
   addCi(sha: string, conclusion: string | null, status = "completed") {
     this.runs.push({ id: this.nextId++, name: "verify", headSha: sha, status, conclusion, producerAppId: CI });
@@ -28,7 +30,8 @@ class FakeGitHub implements GateGitHub {
     return { ...this.pull };
   }
   async listCheckRuns(sha: string) {
-    return this.runs.filter((r) => r.headSha === sha).map((r) => ({ ...r }));
+    const runs = this.runs.filter((r) => r.headSha === sha).map((r) => ({ ...r }));
+    return { runs, complete: !this.truncated, totalCount: this.truncated ? 1000 + runs.length : runs.length };
   }
   async publish(sha: string, verdict: SpikeVerdict) {
     this.beforePublish?.();
@@ -117,6 +120,36 @@ describe("reconcileGate", () => {
     const selfTrusting = parseTrustedChecks(`${OUR_APP}:${GATE_CHECK_NAME}`);
     gh.runs.push({ id: gh.nextId++, name: GATE_CHECK_NAME, headSha: A, status: "completed", conclusion: "success", producerAppId: OUR_APP });
     await reconcileGate(gh, 1, selfTrusting, OUR_APP);
+    expect(gh.gate(A)?.status).toBe("in_progress");
+  });
+
+  it("an incomplete check-run list keeps the gate pending, even with a passing CI run in view (Gemini, PR #4)", async () => {
+    const gh = new FakeGitHub();
+    gh.addCi(A, "success");
+    await reconcileGate(gh, 1, trusted, OUR_APP);
+    expect(gh.gate(A)?.conclusion).toBe("success");
+
+    // A newer failing run exists on a page the client could not read.
+    gh.truncated = true;
+    const result = await reconcileGate(gh, 1, trusted, OUR_APP);
+    expect(result.verdict).toBe("pending");
+    expect(gh.gate(A)?.status).toBe("in_progress");
+  });
+
+  it("'rerequested' before the new run appears keeps the old verdict; the new run's 'created' flips to pending", async () => {
+    const gh = new FakeGitHub();
+    gh.addCi(A, "success");
+    await reconcileGate(gh, 1, trusted, OUR_APP);
+
+    // check_run.rerequested: GitHub still lists only the completed run.
+    const onRerequest = await reconcileGate(gh, 1, trusted, OUR_APP);
+    expect(onRerequest.published).toBe(0);
+    expect(gh.gate(A)?.conclusion).toBe("success");
+
+    // check_run.created for the re-run: now the newest trusted run is in progress.
+    gh.addCi(A, null, "in_progress");
+    const onCreated = await reconcileGate(gh, 1, trusted, OUR_APP);
+    expect(onCreated.verdict).toBe("pending");
     expect(gh.gate(A)?.status).toBe("in_progress");
   });
 });

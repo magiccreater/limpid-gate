@@ -13,7 +13,8 @@ export interface PullSnapshot {
 /** The GitHub calls reconcile needs; injected so tests can fake GitHub. */
 export interface GateGitHub {
   getPull(prNumber: number): Promise<PullSnapshot>;
-  listCheckRuns(sha: string): Promise<ObservedCheckRun[]>;
+  /** `complete: false` means GitHub had more runs than we could read. */
+  listCheckRuns(sha: string): Promise<{ runs: ObservedCheckRun[]; complete: boolean; totalCount: number }>;
   publish(sha: string, verdict: SpikeVerdict): Promise<void>;
 }
 
@@ -57,13 +58,19 @@ export async function reconcileGate(
     if (pull.state !== "open") return { prNumber, headSha: pull.headSha, verdict: "skipped", published, converged: true };
     headSha = pull.headSha;
 
-    const runs = await gh.listCheckRuns(headSha);
+    const list = await gh.listCheckRuns(headSha);
+    const runs = list.runs;
     const ours = runs.filter((r) => r.name === GATE_CHECK_NAME && r.producerAppId === ourAppId);
     const evidence = runs.filter((r) => !(r.name === GATE_CHECK_NAME && r.producerAppId === ourAppId));
 
     verdict = pull.isFork
       ? { kind: "pending", summary: "Pull requests from forks aren't supported yet, so this gate stays closed." }
-      : decideGate(headSha, evidence, trusted);
+      : !list.complete
+        ? {
+            kind: "pending",
+            summary: `This commit has ${list.totalCount} check runs, more than the gate can read, so it stays closed.`,
+          }
+        : decideGate(headSha, evidence, trusted);
 
     const newestOurs = ours.sort((a, b) => b.id - a.id)[0];
     if (matches(newestOurs, verdict)) {

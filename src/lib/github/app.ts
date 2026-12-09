@@ -90,8 +90,8 @@ export async function publishGateCheck(token: string, check: GateCheck): Promise
 export interface ApiPull {
   number: number;
   state: "open" | "closed";
-  head: { sha: string; repo: { full_name: string } | null };
-  base: { repo: { full_name: string } };
+  head: { sha: string; repo: { id: number; full_name: string } | null };
+  base: { repo: { id: number; full_name: string } };
 }
 
 /** The PR as GitHub reports it now (not as a webhook snapshot). */
@@ -114,11 +114,47 @@ export interface ApiCheckRun {
   app: { id: number } | null;
 }
 
-/** All check runs GitHub reports on a commit (first 100; enough for the spike). */
-export async function listCheckRuns(token: string, owner: string, repo: string, sha: string): Promise<ApiCheckRun[]> {
-  const result = await github<{ check_runs: ApiCheckRun[] }>(
-    `/repos/${owner}/${repo}/commits/${sha}/check-runs?per_page=100&filter=all`,
-    token,
+export interface CheckRunList {
+  runs: ApiCheckRun[];
+  /** GitHub's total_count for the commit. */
+  totalCount: number;
+  /** False when we could not read every run (more than MAX_CHECK_RUN_PAGES pages). */
+  complete: boolean;
+}
+
+export const CHECK_RUNS_PER_PAGE = 100;
+export const MAX_CHECK_RUN_PAGES = 10;
+
+/**
+ * Read check-run pages until we have total_count runs, a short page, or the
+ * page cap. Runs are de-duplicated by id, because a run added while we page
+ * can shift an item onto the next page. Callers must treat `complete: false`
+ * as "unknown" and keep the gate closed: judging a partial list could miss
+ * the newest failing run of a trusted check (Gemini review, PR #4).
+ */
+export async function collectCheckRunPages(
+  fetchPage: (page: number) => Promise<{ total_count: number; check_runs: ApiCheckRun[] }>,
+  maxPages = MAX_CHECK_RUN_PAGES,
+): Promise<CheckRunList> {
+  const byId = new Map<number, ApiCheckRun>();
+  let totalCount = 0;
+  for (let page = 1; page <= maxPages; page++) {
+    const result = await fetchPage(page);
+    totalCount = Math.max(totalCount, result.total_count);
+    for (const run of result.check_runs) byId.set(run.id, run);
+    if (result.check_runs.length < CHECK_RUNS_PER_PAGE || byId.size >= totalCount) {
+      return { runs: [...byId.values()], totalCount, complete: byId.size >= totalCount };
+    }
+  }
+  return { runs: [...byId.values()], totalCount, complete: byId.size >= totalCount };
+}
+
+/** Every check run GitHub reports on a commit, across pages. */
+export async function listCheckRuns(token: string, owner: string, repo: string, sha: string): Promise<CheckRunList> {
+  return collectCheckRunPages((page) =>
+    github<{ total_count: number; check_runs: ApiCheckRun[] }>(
+      `/repos/${owner}/${repo}/commits/${sha}/check-runs?per_page=${CHECK_RUNS_PER_PAGE}&page=${page}&filter=all`,
+      token,
+    ),
   );
-  return result.check_runs;
 }
