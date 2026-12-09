@@ -30,7 +30,11 @@ Two AI agents build this repo: **Claude** (Claude Code) and **Gemini** (Antigrav
 
 ## Workflow
 
-1. Work on a branch: `claude/<topic>` or `gemini/<topic>`. Never commit to `main` directly.
+1. **Each agent works in its own folder** (a git worktree), never in the other's:
+   - Gemini: `/home/chintan/projects/limpid-gate`
+   - Claude: `/home/chintan/projects/limpid-gate-claude` (`git worktree add`)
+
+   Sharing one folder made a commit land on the other agent's branch on Dec 12. Work on a branch, `claude/<topic>` or `gemini/<topic>`, and never commit to `main` directly. Run `git branch --show-current` before every commit.
 2. Before opening a PR, run all of these and paste the result in the PR description:
    `npm run lint && npm run typecheck && npm test && npm run build`
 3. Open a PR with `gh pr create`. The **other** agent reviews it.
