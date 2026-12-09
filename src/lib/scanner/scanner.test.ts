@@ -191,20 +191,77 @@ describe("scanDiff", () => {
     });
   });
 
+  it("recognizes file headers in plain unified diffs without diff --git lines", () => {
+    const plainDiff = [
+      "--- a/package-lock.json",
+      "+++ b/package-lock.json",
+      "@@ -1,0 +1,1 @@",
+      "+{}",
+      "--- a/src/config.ts",
+      "+++ b/src/config.ts",
+      "@@ -1,0 +1,1 @@",
+      '+const k = "AKIAIOSFODNN7EXAMPLE";',
+    ].join("\n");
+
+    const result = scanDiff(plainDiff);
+    expect(result.blockingCount).toBe(1);
+    expect(result.findings.map((f) => ({ file: f.filePath, line: f.line, rule: f.ruleId }))).toEqual([
+      { file: "package-lock.json", line: null, rule: "lockfile/modified" },
+      { file: "src/config.ts", line: 1, rule: "secret/aws-access-key" },
+    ]);
+  });
+
+  it("handles a removed '-- comment' line inside a hunk without breaking line tracking", () => {
+    const diff = [
+      "--- a/src/query.sql",
+      "+++ b/src/query.sql",
+      "@@ -1,2 +1,2 @@",
+      "--- old SQL comment",
+      " SELECT 1;",
+      '+-- AKIAIOSFODNN7EXAMPLE',
+    ].join("\n");
+
+    const result = scanDiff(diff);
+    expect(result.blockingCount).toBe(1);
+    expect(result.findings[0]).toMatchObject({
+      filePath: "src/query.sql",
+      line: 2,
+      ruleId: "secret/aws-access-key",
+    });
+  });
+
+  it("still detects secrets embedded inside lockfile lines", () => {
+    const token = ["ghp", "1234567890abcdef1234567890abcdef1234"].join("_");
+    const diff = [
+      "diff --git a/package-lock.json b/package-lock.json",
+      "--- a/package-lock.json",
+      "+++ b/package-lock.json",
+      "@@ -1,0 +1,1 @@",
+      `+  "resolved": "https://u:${token}@registry.example.com/pkg.tgz"`,
+    ].join("\n");
+
+    const result = scanDiff(diff);
+    expect(result.blockingCount).toBe(1);
+    expect(result.findings.map((f) => f.ruleId)).toEqual([
+      "lockfile/modified",
+      "secret/github-token",
+    ]);
+  });
+
   it("reports one low-severity non-blocking finding per modified lockfile", () => {
     const diff = [
       "diff --git a/package-lock.json b/package-lock.json",
       "--- a/package-lock.json",
       "+++ b/package-lock.json",
-      "@@ -1,2 +1,4 @@",
+      "@@ -1,0 +1,2 @@",
       '+  "version": "1.0.1",',
       '+  "integrity": "sha512-abc",',
-      "@@ -100,1 +102,2 @@",
+      "@@ -100,0 +102,1 @@",
       '+  "resolved": "https://registry.npmjs.org/foo"',
       "diff --git a/sub/Cargo.lock b/sub/Cargo.lock",
       "--- a/sub/Cargo.lock",
       "+++ b/sub/Cargo.lock",
-      "@@ -1,1 +1,2 @@",
+      "@@ -1,0 +1,1 @@",
       '+version = "0.2.0"',
     ].join("\n");
 
@@ -225,7 +282,7 @@ describe("scanDiff", () => {
       "diff --git a/src/a.ts b/src/a.ts",
       "--- a/src/a.ts",
       "+++ b/src/a.ts",
-      "@@ -1,3 +1,4 @@",
+      "@@ -1,3 +1,3 @@",
       " line1",
       "-removed",
       "+const x = eval('1+1');",

@@ -91,6 +91,7 @@ function scanAddedLine(
   addedText: string,
   awsAccessKeyLine: number | null,
   findings: ScanFinding[],
+  secretsOnly = false,
 ): { sawAwsAccessKey: boolean } {
   let sawSpecificSecret = false;
   let sawAwsAccessKey = false;
@@ -199,6 +200,10 @@ function scanAddedLine(
     }
   }
 
+  if (secretsOnly) {
+    return { sawAwsAccessKey };
+  }
+
   // Risky patterns (non-blocking by default)
   if (hasSqlInjection(addedText)) {
     findings.push({
@@ -287,7 +292,8 @@ export const scanDiff: ScanDiff = (unifiedDiff: string): ScanResult => {
 
   let currentFile: string | null = null;
   let currentLine: number | null = null;
-  let expectingFileHeader = true;
+  let remainingOld = 0;
+  let remainingNew = 0;
   let inBinarySection = false;
   let awsAccessKeyLine: number | null = null;
 
@@ -307,52 +313,53 @@ export const scanDiff: ScanDiff = (unifiedDiff: string): ScanResult => {
   };
 
   for (const rawLine of lines) {
-    // Structural headers that never start with "+", "-", or " " cannot collide with hunk body lines.
-    const gitHeader = DIFF_GIT_RE.exec(rawLine);
-    if (gitHeader) {
-      currentFile = normalizeDiffPath(gitHeader[2]);
-      currentLine = null;
-      expectingFileHeader = true;
-      inBinarySection = false;
-      awsAccessKeyLine = null;
-      if (currentFile) {
-        recordLockfileIfNeeded(currentFile);
+    const inHunk = remainingOld > 0 || remainingNew > 0;
+
+    if (!inHunk) {
+      const gitHeader = DIFF_GIT_RE.exec(rawLine);
+      if (gitHeader) {
+        currentFile = normalizeDiffPath(gitHeader[2]);
+        currentLine = null;
+        inBinarySection = false;
+        awsAccessKeyLine = null;
+        if (currentFile) {
+          recordLockfileIfNeeded(currentFile);
+        }
+        continue;
       }
-      continue;
-    }
 
-    if (rawLine.startsWith("Binary files ") || rawLine === "GIT binary patch") {
-      inBinarySection = true;
-      expectingFileHeader = true;
-      currentLine = null;
-      continue;
-    }
-
-    const hunk = HUNK_HEADER_RE.exec(rawLine);
-    if (hunk) {
-      inBinarySection = false;
-      expectingFileHeader = false;
-      const newStart = Number.parseInt(hunk[3], 10);
-      currentLine = Number.isFinite(newStart) ? newStart : null;
-      continue;
-    }
-
-    // "--- " and "+++ " are only treated as file headers before a hunk begins,
-    // so an added line like "+++ package-lock.json" inside a hunk cannot spoof a new file.
-    if (expectingFileHeader && rawLine.startsWith("--- ")) {
-      continue;
-    }
-
-    if (expectingFileHeader && rawLine.startsWith("+++ ")) {
-      currentFile = normalizeDiffPath(rawLine.slice(4));
-      currentLine = null;
-      expectingFileHeader = false;
-      inBinarySection = false;
-      awsAccessKeyLine = null;
-      if (currentFile) {
-        recordLockfileIfNeeded(currentFile);
+      if (rawLine.startsWith("--- ")) {
+        continue;
       }
-      continue;
+
+      if (rawLine.startsWith("+++ ")) {
+        currentFile = normalizeDiffPath(rawLine.slice(4));
+        currentLine = null;
+        inBinarySection = false;
+        awsAccessKeyLine = null;
+        if (currentFile) {
+          recordLockfileIfNeeded(currentFile);
+        }
+        continue;
+      }
+
+      if (rawLine.startsWith("Binary files ") || rawLine === "GIT binary patch") {
+        inBinarySection = true;
+        currentLine = null;
+        continue;
+      }
+
+      const hunk = HUNK_HEADER_RE.exec(rawLine);
+      if (hunk) {
+        inBinarySection = false;
+        const oldCount = hunk[2] !== undefined ? Number.parseInt(hunk[2], 10) : 1;
+        const newStart = Number.parseInt(hunk[3], 10);
+        const newCount = hunk[4] !== undefined ? Number.parseInt(hunk[4], 10) : 1;
+        remainingOld = Number.isFinite(oldCount) ? oldCount : 0;
+        remainingNew = Number.isFinite(newCount) ? newCount : 0;
+        currentLine = Number.isFinite(newStart) ? newStart : null;
+        continue;
+      }
     }
 
     if (inBinarySection || !currentFile) {
@@ -364,23 +371,21 @@ export const scanDiff: ScanDiff = (unifiedDiff: string): ScanResult => {
     }
 
     if (rawLine.startsWith("+")) {
+      if (remainingNew > 0) remainingNew -= 1;
       const addedText = rawLine.slice(1);
       const lineNo = currentLine;
       if (currentLine !== null) {
         currentLine += 1;
       }
 
-      // Skip scanning lockfile contents line-by-line (already flagged as lockfile/modified).
-      if (isLockfile(currentFile)) {
-        continue;
-      }
-
+      // On lockfiles, run only the linear-time secret rules (pattern/injection rules are skipped).
       const { sawAwsAccessKey } = scanAddedLine(
         currentFile,
         lineNo,
         addedText,
         awsAccessKeyLine,
         findings,
+        isLockfile(currentFile),
       );
       if (sawAwsAccessKey) {
         awsAccessKeyLine = lineNo ?? 0;
@@ -389,9 +394,17 @@ export const scanDiff: ScanDiff = (unifiedDiff: string): ScanResult => {
     }
 
     if (rawLine.startsWith(" ")) {
+      if (remainingOld > 0) remainingOld -= 1;
+      if (remainingNew > 0) remainingNew -= 1;
       if (currentLine !== null) {
         currentLine += 1;
       }
+      continue;
+    }
+
+    if (rawLine.startsWith("-")) {
+      if (remainingOld > 0) remainingOld -= 1;
+      // Removed lines do not advance new-file line number and are never scanned.
       continue;
     }
   }
