@@ -1,0 +1,88 @@
+import { createSign } from "node:crypto";
+
+const GITHUB_API = "https://api.github.com";
+
+function base64url(input: Buffer | string): string {
+  return Buffer.from(input).toString("base64url");
+}
+
+/** A short-lived JWT that authenticates as the GitHub App itself (RS256). */
+export function createAppJwt(appId: string, privateKeyPem: string, nowSeconds = Math.floor(Date.now() / 1000)): string {
+  const header = base64url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+  // Backdate 60 s for clock drift; GitHub allows at most 10 minutes.
+  const payload = base64url(JSON.stringify({ iat: nowSeconds - 60, exp: nowSeconds + 9 * 60, iss: appId }));
+  const signer = createSign("RSA-SHA256");
+  signer.update(`${header}.${payload}`);
+  return `${header}.${payload}.${signer.sign(privateKeyPem).toString("base64url")}`;
+}
+
+async function github<T>(path: string, token: string, init: RequestInit = {}): Promise<T> {
+  const response = await fetch(`${GITHUB_API}${path}`, {
+    ...init,
+    headers: {
+      accept: "application/vnd.github+json",
+      authorization: `Bearer ${token}`,
+      "x-github-api-version": "2022-11-28",
+      "user-agent": "limpid-gate",
+      ...(init.body ? { "content-type": "application/json" } : {}),
+    },
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    throw new Error(`GitHub ${init.method ?? "GET"} ${path} failed: ${response.status} ${await response.text()}`);
+  }
+  return (await response.json()) as T;
+}
+
+export interface GitHubAppConfig {
+  appId: string;
+  privateKeyPem: string;
+}
+
+export function readAppConfig(): GitHubAppConfig {
+  const appId = process.env.GITHUB_APP_ID;
+  const key = process.env.GITHUB_APP_PRIVATE_KEY;
+  if (!appId || !key) throw new Error("GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY must be set");
+  // Secrets are stored with literal "\n" escapes; turn them back into newlines.
+  return { appId, privateKeyPem: key.replace(/\\n/g, "\n") };
+}
+
+export async function installationToken(config: GitHubAppConfig, installationId: number): Promise<string> {
+  const jwt = createAppJwt(config.appId, config.privateKeyPem);
+  const result = await github<{ token: string }>(`/app/installations/${installationId}/access_tokens`, jwt, {
+    method: "POST",
+  });
+  return result.token;
+}
+
+export type CheckConclusion = "success" | "failure" | "neutral" | "action_required";
+
+export interface GateCheck {
+  owner: string;
+  repo: string;
+  headSha: string;
+  /** null while evidence is still missing or running. */
+  conclusion: CheckConclusion | null;
+  title: string;
+  summary: string;
+}
+
+/**
+ * Publish a new `limpid/gate` check run on the head SHA. GitHub uses the
+ * newest check run with this name, so publishing again replaces the verdict.
+ */
+export async function publishGateCheck(token: string, check: GateCheck): Promise<{ id: number }> {
+  const body =
+    check.conclusion === null
+      ? { status: "in_progress" }
+      : { status: "completed", conclusion: check.conclusion, completed_at: new Date().toISOString() };
+  return github<{ id: number }>(`/repos/${check.owner}/${check.repo}/check-runs`, token, {
+    method: "POST",
+    body: JSON.stringify({
+      name: "limpid/gate",
+      head_sha: check.headSha,
+      ...body,
+      output: { title: check.title, summary: check.summary },
+    }),
+  });
+}

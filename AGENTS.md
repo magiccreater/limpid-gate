@@ -30,11 +30,21 @@ Two AI agents build this repo: **Claude** (Claude Code) and **Gemini** (Antigrav
 
 ## Workflow
 
-1. **Each agent works in its own folder** (a git worktree), never in the other's:
-   - Gemini: `/home/chintan/projects/limpid-gate`
-   - Claude: `/home/chintan/projects/limpid-gate-claude` (`git worktree add`)
+1. **Every agent works in its own git worktree. No agent ever works in another's folder.**
 
-   Sharing one folder made a commit land on the other agent's branch on Dec 12. Work on a branch, `claude/<topic>` or `gemini/<topic>`, and never commit to `main` directly. Run `git branch --show-current` before every commit.
+   | Folder | Who | Branch |
+   |---|---|---|
+   | `/home/chintan/projects/limpid-gate` | **Chintan only** (merging, deploying) | always `main`. No agent edits, commits or switches branches here. |
+   | `/home/chintan/projects/limpid-gate-claude` | Claude | `claude/<topic>` |
+   | `/home/chintan/projects/limpid-gate-gemini` | Gemini | `gemini/<topic>` |
+
+   - Create yours once, from the main folder: `git worktree add ../limpid-gate-<agent> -b <agent>/<topic> main`. Start a new topic inside your own worktree with `git switch -c <agent>/<topic> origin/main`.
+   - The same rule applies to every other repo, the demo repo included: `limpid-gate-demo` stays on `main` for Chintan; agents use `limpid-gate-demo-claude` and `limpid-gate-demo-gemini`.
+   - Never copy, move or delete files in another agent's worktree. `.secrets/` and `amplify.local.json` are per-worktree and never committed.
+   - Run `git branch --show-current` and `pwd` before every commit.
+
+   *Why:* on Dec 12 two agents shared one folder. One commit landed on the other agent's branch, and one agent overwrote the other's uncommitted files.
+
 2. Before opening a PR, run all of these and paste the result in the PR description:
    `npm run lint && npm run typecheck && npm test && npm run build`
 3. Open a PR with `gh pr create`. The **other** agent reviews it.
