@@ -3,18 +3,22 @@
 //
 //   node scripts/t004/prove-enforcement.mjs [--keep]
 //
-// On the demo repo: open a PR (v1), wait for CI + limpid/gate green and GitHub
+// On the demo repo, against a disposable protected branch proof-base/t004-<stamp>
+// copied from main (never main itself): open a PR (v1), wait for CI + limpid/gate green and GitHub
 // saying "mergeable"; push v2 and time how long until limpid/gate goes pending;
 // try to merge v2 (GitHub must refuse); wait for fresh green; check mergeable
-// again. Then close the PR and delete the branch (unless --keep). Nothing is
-// merged into the demo repo. Writes docs/proofs/t004-<timestamp>.json.
+// again. Then close the PR and delete both branches (unless --keep). Nothing is
+// ever merged into the demo's main; at worst a merge lands on the throwaway base. Writes docs/proofs/t004-<timestamp>.json.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { ACTIONS_APP_ID, DEMO, GATE, api, graphql, must, ourAppId, sleep } from "./gh.mjs";
+import { PROOF_BASE_PREFIX, isGateRejection, isProofBase, rulesRequireGate } from "./proof-checks.mjs";
 
 const keep = process.argv.includes("--keep");
 const appId = ourAppId();
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const branch = `proof/t004-${stamp}`;
+const baseBranch = `${PROOF_BASE_PREFIX}t004-${stamp}`;
+if (!isProofBase(baseBranch)) throw new Error(`Refusing non-disposable base ${baseBranch}`);
 const file = `proofs/t004-${stamp}.md`;
 const record = { task: "T-004", repo: DEMO, appId, startedAt: new Date().toISOString(), steps: [] };
 const t0 = Date.now();
@@ -67,18 +71,24 @@ function putFile(content, message, sha) {
 }
 
 let pr = null;
+let createdBase = false;
 try {
   const ruleset = (api("GET", `repos/${DEMO}/rulesets`).json ?? []).find((r) => r.name === "Limpid Gate required");
   if (!ruleset) throw new Error("No 'Limpid Gate required' ruleset: run scripts/t004/apply-ruleset.mjs first.");
   step("ruleset present", { rulesetId: ruleset.id });
 
   const base = must("GET", `repos/${DEMO}/git/ref/heads/main`).object.sha;
+  must("POST", `repos/${DEMO}/git/refs`, { ref: `refs/heads/${baseBranch}`, sha: base });
+  createdBase = true;
+  const rules = must("GET", `repos/${DEMO}/rules/branches/${encodeURIComponent(baseBranch)}`);
+  if (!rulesRequireGate(rules, appId)) throw new Error(`${baseBranch} is not protected by ${GATE} pinned to App ${appId}: re-run apply-ruleset.mjs.`);
+  step("disposable base protected", { base: baseBranch });
   must("POST", `repos/${DEMO}/git/refs`, { ref: `refs/heads/${branch}`, sha: base });
   const v1 = putFile(`# T-004 proof\n\nv1 at ${new Date().toISOString()}\n`, "T-004 proof: v1");
   pr = must("POST", `repos/${DEMO}/pulls`, {
     title: `T-004 enforcement proof ${stamp}`,
     head: branch,
-    base: "main",
+    base: baseBranch,
     body: "Automated T-004 run (scripts/t004/prove-enforcement.mjs). It is closed without merging.",
   });
   step("v1 PR opened", { pr: pr.html_url, head: v1.commit.sha });
@@ -106,7 +116,8 @@ try {
   const s2 = await waitFor("v2 merge state", mergeState(pr.number));
   const attempt = api("PUT", `repos/${DEMO}/pulls/${pr.number}/merge`, { sha: v2.commit.sha, merge_method: "merge" });
   step("v2 merge attempt", { mergeStateStatus: s2.mergeStateStatus, httpStatus: attempt.status, githubSays: attempt.error });
-  if (attempt.ok) throw new Error("GitHub MERGED a PR whose gate was pending. Enforcement is NOT working.");
+  if (attempt.ok) throw new Error(`GitHub MERGED into ${baseBranch} while the gate was pending. Enforcement is NOT working.`);
+  if (!isGateRejection(attempt, GATE)) throw new Error(`Merge was refused, but not by the ${GATE} rule (HTTP ${attempt.status}: ${attempt.error}). Not proof.`);
 
   step("v2 green", await waitFor("v2 CI and gate green", green(v2.commit.sha)));
   const s3 = await waitFor("v2 merge state", mergeState(pr.number));
@@ -121,10 +132,11 @@ try {
   console.error(`FAIL: ${record.error}`);
   process.exitCode = 1;
 } finally {
-  if (pr && !keep) {
-    api("PATCH", `repos/${DEMO}/pulls/${pr.number}`, { state: "closed" });
+  if (!keep) {
+    if (pr) api("PATCH", `repos/${DEMO}/pulls/${pr.number}`, { state: "closed" });
     api("DELETE", `repos/${DEMO}/git/refs/heads/${branch}`);
-    step("cleaned up", { closedPr: pr.number, deletedBranch: branch });
+    if (createdBase) api("DELETE", `repos/${DEMO}/git/refs/heads/${baseBranch}`);
+    step("cleaned up", { closedPr: pr?.number ?? null, deletedBranches: createdBase ? [branch, baseBranch] : [branch] });
   }
   record.finishedAt = new Date().toISOString();
   mkdirSync("docs/proofs", { recursive: true });

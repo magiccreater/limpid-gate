@@ -1,0 +1,75 @@
+{
+  "task": "T-004",
+  "repo": "magiccreater/limpid-gate-demo",
+  "appId": 6143323,
+  "startedAt": "2026-12-10T03:13:18.646Z",
+  "steps": [
+    {
+      "name": "ruleset present",
+      "atSeconds": 0.5,
+      "rulesetId": 29154930
+    },
+    {
+      "name": "disposable base protected",
+      "atSeconds": 3.1,
+      "base": "proof-base/t004-2026-12-10T03-13-18-645Z"
+    },
+    {
+      "name": "v1 PR opened",
+      "atSeconds": 7.6,
+      "pr": "https://github.com/magiccreater/limpid-gate-demo/pull/2",
+      "head": "e181de9d4692a30a042450f3c64bc7cb34d6c7e8"
+    },
+    {
+      "name": "v1 green",
+      "atSeconds": 34.5,
+      "ciRun": 148866741407,
+      "gateRun": 148866907974
+    },
+    {
+      "name": "v1 merge state",
+      "atSeconds": 35.2,
+      "mergeStateStatus": "CLEAN"
+    },
+    {
+      "name": "v2 pushed",
+      "atSeconds": 36.7,
+      "head": "6bb68e1a626daa50da0f4d2663a43cdd57aa47db"
+    },
+    {
+      "name": "v2 gate pending",
+      "atSeconds": 41.5,
+      "secondsAfterPush": 4.8
+    },
+    {
+      "name": "v2 merge attempt",
+      "atSeconds": 44.3,
+      "mergeStateStatus": "BLOCKED",
+      "httpStatus": 405,
+      "githubSays": "Repository rule violations found\n\nRequired status check \"limpid/gate\" is in progress.\n\n"
+    },
+    {
+      "name": "v2 green",
+      "atSeconds": 63.3,
+      "ciRun": 148866982566,
+      "gateRun": 148867125035
+    },
+    {
+      "name": "v2 merge state",
+      "atSeconds": 64.2,
+      "mergeStateStatus": "CLEAN"
+    },
+    {
+      "name": "cleaned up",
+      "atSeconds": 68.2,
+      "closedPr": 2,
+      "deletedBranches": [
+        "proof/t004-2026-12-10T03-13-18-645Z",
+        "proof-base/t004-2026-12-10T03-13-18-645Z"
+      ]
+    }
+  ],
+  "result": "pass",
+  "gatePendingSecondsAfterPush": 4.8,
+  "finishedAt": "2026-12-10T03:14:26.810Z"
+}
