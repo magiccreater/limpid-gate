@@ -44,3 +44,7 @@ next-env.d.ts
 # Amplify local backend state
 /.secrets/
 amplify.local.json
+.ai/review/
+.claude/settings.local.json
+CLAUDE.local.md
+__pycache__/
