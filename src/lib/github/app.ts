@@ -1,0 +1,160 @@
+import { createSign } from "node:crypto";
+
+const GITHUB_API = "https://api.github.com";
+
+function base64url(input: Buffer | string): string {
+  return Buffer.from(input).toString("base64url");
+}
+
+/** A short-lived JWT that authenticates as the GitHub App itself (RS256). */
+export function createAppJwt(appId: string, privateKeyPem: string, nowSeconds = Math.floor(Date.now() / 1000)): string {
+  const header = base64url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+  // Backdate 60 s for clock drift; GitHub allows at most 10 minutes.
+  const payload = base64url(JSON.stringify({ iat: nowSeconds - 60, exp: nowSeconds + 9 * 60, iss: appId }));
+  const signer = createSign("RSA-SHA256");
+  signer.update(`${header}.${payload}`);
+  return `${header}.${payload}.${signer.sign(privateKeyPem).toString("base64url")}`;
+}
+
+async function github<T>(path: string, token: string, init: RequestInit = {}): Promise<T> {
+  const response = await fetch(`${GITHUB_API}${path}`, {
+    ...init,
+    headers: {
+      accept: "application/vnd.github+json",
+      authorization: `Bearer ${token}`,
+      "x-github-api-version": "2022-11-28",
+      "user-agent": "limpid-gate",
+      ...(init.body ? { "content-type": "application/json" } : {}),
+    },
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    throw new Error(`GitHub ${init.method ?? "GET"} ${path} failed: ${response.status} ${await response.text()}`);
+  }
+  return (await response.json()) as T;
+}
+
+export interface GitHubAppConfig {
+  appId: string;
+  privateKeyPem: string;
+}
+
+export function readAppConfig(): GitHubAppConfig {
+  const appId = process.env.GITHUB_APP_ID;
+  const key = process.env.GITHUB_APP_PRIVATE_KEY;
+  if (!appId || !key) throw new Error("GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY must be set");
+  // Secrets are stored with literal "\n" escapes; turn them back into newlines.
+  return { appId, privateKeyPem: key.replace(/\\n/g, "\n") };
+}
+
+export async function installationToken(config: GitHubAppConfig, installationId: number): Promise<string> {
+  const jwt = createAppJwt(config.appId, config.privateKeyPem);
+  const result = await github<{ token: string }>(`/app/installations/${installationId}/access_tokens`, jwt, {
+    method: "POST",
+  });
+  return result.token;
+}
+
+export type CheckConclusion = "success" | "failure" | "neutral" | "action_required";
+
+export interface GateCheck {
+  owner: string;
+  repo: string;
+  headSha: string;
+  /** null while evidence is still missing or running. */
+  conclusion: CheckConclusion | null;
+  title: string;
+  summary: string;
+}
+
+/**
+ * Publish a new `limpid/gate` check run on the head SHA. GitHub uses the
+ * newest check run with this name, so publishing again replaces the verdict.
+ */
+export async function publishGateCheck(token: string, check: GateCheck): Promise<{ id: number }> {
+  const body =
+    check.conclusion === null
+      ? { status: "in_progress" }
+      : { status: "completed", conclusion: check.conclusion, completed_at: new Date().toISOString() };
+  return github<{ id: number }>(`/repos/${check.owner}/${check.repo}/check-runs`, token, {
+    method: "POST",
+    body: JSON.stringify({
+      name: "limpid/gate",
+      head_sha: check.headSha,
+      ...body,
+      output: { title: check.title, summary: check.summary },
+    }),
+  });
+}
+
+export interface ApiPull {
+  number: number;
+  state: "open" | "closed";
+  head: { sha: string; repo: { id: number; full_name: string } | null };
+  base: { repo: { id: number; full_name: string } };
+}
+
+/** The PR as GitHub reports it now (not as a webhook snapshot). */
+export async function getPull(token: string, owner: string, repo: string, pullNumber: number): Promise<ApiPull> {
+  return github<ApiPull>(`/repos/${owner}/${repo}/pulls/${pullNumber}`, token);
+}
+
+/** Open PRs whose head is this commit; covers check runs that arrive with an empty pull_requests list. */
+export async function openPullsForCommit(token: string, owner: string, repo: string, sha: string): Promise<number[]> {
+  const pulls = await github<{ number: number; state: string }[]>(`/repos/${owner}/${repo}/commits/${sha}/pulls`, token);
+  return pulls.filter((p) => p.state === "open").map((p) => p.number);
+}
+
+export interface ApiCheckRun {
+  id: number;
+  name: string;
+  head_sha: string;
+  status: string;
+  conclusion: string | null;
+  app: { id: number } | null;
+}
+
+export interface CheckRunList {
+  runs: ApiCheckRun[];
+  /** GitHub's total_count for the commit. */
+  totalCount: number;
+  /** False when we could not read every run (more than MAX_CHECK_RUN_PAGES pages). */
+  complete: boolean;
+}
+
+export const CHECK_RUNS_PER_PAGE = 100;
+export const MAX_CHECK_RUN_PAGES = 10;
+
+/**
+ * Read check-run pages until we have total_count runs, a short page, or the
+ * page cap. Runs are de-duplicated by id, because a run added while we page
+ * can shift an item onto the next page. Callers must treat `complete: false`
+ * as "unknown" and keep the gate closed: judging a partial list could miss
+ * the newest failing run of a trusted check (Gemini review, PR #4).
+ */
+export async function collectCheckRunPages(
+  fetchPage: (page: number) => Promise<{ total_count: number; check_runs: ApiCheckRun[] }>,
+  maxPages = MAX_CHECK_RUN_PAGES,
+): Promise<CheckRunList> {
+  const byId = new Map<number, ApiCheckRun>();
+  let totalCount = 0;
+  for (let page = 1; page <= maxPages; page++) {
+    const result = await fetchPage(page);
+    totalCount = Math.max(totalCount, result.total_count);
+    for (const run of result.check_runs) byId.set(run.id, run);
+    if (result.check_runs.length < CHECK_RUNS_PER_PAGE || byId.size >= totalCount) {
+      return { runs: [...byId.values()], totalCount, complete: byId.size >= totalCount };
+    }
+  }
+  return { runs: [...byId.values()], totalCount, complete: byId.size >= totalCount };
+}
+
+/** Every check run GitHub reports on a commit, across pages. */
+export async function listCheckRuns(token: string, owner: string, repo: string, sha: string): Promise<CheckRunList> {
+  return collectCheckRunPages((page) =>
+    github<{ total_count: number; check_runs: ApiCheckRun[] }>(
+      `/repos/${owner}/${repo}/commits/${sha}/check-runs?per_page=${CHECK_RUNS_PER_PAGE}&page=${page}&filter=all`,
+      token,
+    ),
+  );
+}
