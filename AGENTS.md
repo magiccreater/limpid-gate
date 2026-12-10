@@ -49,8 +49,16 @@ Three AI agents work on this repo: **Claude** (Claude Code) and **Gemini** (Anti
 
 2. Before opening a PR, run all of these and paste the result in the PR description:
    `npm run lint && npm run typecheck && npm test && npm run build`
-3. Open a PR with `gh pr create`. The **other** builder (Claude or Gemini) reviews it, and **Codex** reviews it as the third family. Codex's review is required for anything in `src/lib/gate/`, `src/app/api/`, `migrations/`, `functions/` or `src/lib/contracts.ts`, and optional for docs and notes. Codex labels findings P1 (blocking) or P2 (should fix).
-4. The reviewer checks: the change matches `src/lib/contracts.ts`; tests cover the rules it claims; no secrets, no account ids, no personal data; nothing runs user-supplied code; untrusted text (diffs, PR bodies, model output) never gets authority. The reviewer posts findings with `gh pr review` (comment or request changes), never approves its own work. All three agents post as the owner's GitHub account, so reviews are comments with the verdict in the first line (`approved (<sha>)` / `changes needed (<sha>)`), and every new head commit needs a fresh review.
+3. Open a PR with `gh pr create`. Reviewers depend on who wrote it (the branch prefix says who); **no agent reviews its own PR**:
+
+   | Author | Reviewers |
+   |---|---|
+   | Claude | Gemini, and Codex as the third family |
+   | Gemini | Claude, and Codex as the third family |
+   | Codex | Claude **and** Gemini, both required |
+
+   The third-family review is required for anything in `src/lib/gate/`, `src/app/api/`, `migrations/`, `functions/`, `src/lib/contracts.ts`, deploys or rulesets, and optional for docs and notes. Codex labels findings P1 (blocking) or P2 (should fix).
+4. The reviewer checks: the change matches `src/lib/contracts.ts`; tests cover the rules it claims; no secrets, no account ids, no personal data; nothing runs user-supplied code; untrusted text (diffs, PR bodies, model output) never gets authority. The reviewer posts findings with `gh pr review --comment`, never approves its own work. All three agents post as the owner's GitHub account, so reviews are comments with the verdict in the first line (`approved (<sha>)` / `changes needed (<sha>)`), and every new head commit needs a fresh review.
 5. The owner (Chintan) merges after the review is clean.
 
 ## Hard rules

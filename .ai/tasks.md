@@ -6,23 +6,23 @@ Owners follow the table in `AGENTS.md`. Exit checks come from the plan's schedul
 
 ## In progress
 
+- [ ] T-004 · Prove GitHub refuses the merge on the demo repo · `scripts/t004/`, demo ruleset · Claude · since 2026-12-10 · Passed live on 2026-12-10 (merge refused with HTTP 405 while `limpid/gate` was pending; pending 3.9 s after push). PR #6 awaiting review.
 - [ ] T-003 · Install god-of-code-kit and seed the project brain · `.ai/`, `.claude/`, `AGENTS.md`, `GEMINI.md` · Claude · since 2026-12-10 · PR from `claude/install-kit`.
 
 ## Blocked
 
 ## Todo
 
-- [ ] T-004 · Prove GitHub refuses the merge on the demo repo · demo repo ruleset · Claude · Exit: on `limpid-gate-demo`, a ruleset requiring `limpid/gate` from the Limpid App only blocks merge after a new push and allows it after fresh evidence. Record the run. Not yet verified live.
 - [ ] T-005 · Ledger schema and migrations with RLS · `migrations/`, `amplify.jsonc` · Claude · Tables per the plan (`pull_requests`, `revisions`, `evidence`, `gate_decisions`, sign-offs, deliveries). Adversarial test 1: a forged browser write to `evidence` or `gate_decisions` is denied.
 - [ ] T-006 · Webhook dedupe and outbox · `src/app/api/github/` · Claude · Depends on T-005. Test 11: the same delivery twice is processed once. Replaces the spike's "next event repairs it" gap.
 - [ ] T-007 · Gate evaluator over the ledger with attempt numbers · `src/lib/gate/` · Claude · Depends on T-005. Tests 2–5 and 10: stale on push or policy change, latest attempt wins, late results never green, pending blocks.
 - [ ] T-008 · Lambda review worker with two Bedrock reviewers · `functions/` · Claude · Schema-validated JSON, invalid output or timeout = fail (test 8), server-side allow-list of reviewer model ids, daily budget cap, cost metering. Uses `src/lib/scanner` and `src/lib/models`.
 - [ ] T-009 · Author-family detection and quorum · `src/lib/gate/` · Claude · Tests 6, 7 and 9. Author family is a hint unless the repo has a trusted author record.
-- [ ] T-010 · Demo repo v1/v2/v3 commits authored by an OpenAI-family model · `limpid-gate-demo` · Gemini · Must match the video script and the trusted author record.
+- [ ] T-010 · Demo repo v1/v2/v3 commits authored by an OpenAI-family model · `limpid-gate-demo` · proposed: Codex implements (it is the OpenAI-family author), Gemini coordinates the demo content; waiting for Chintan to assign · Record the actual model family and the commit SHAs in the trusted author record. Claude and Gemini review.
 - [ ] T-011 · Dashboard: PR timeline and evidence ledger · `src/app/` · Claude
 - [ ] T-012 · Per-visitor replay of a recorded real run, and the "watch it go stale" button · `src/app/` · Claude · Test 12: public mode can't write check runs and stops at the budget cap.
 - [ ] T-013 · Sign-in, install flow and `.limpid.yml` policy loading · Claude · Exit: a friend installs it on their repo without help; record the install time for the article.
-- [ ] T-014 · Video and article · `docs/notes/` · Gemini drafts, Chintan records and publishes · Fill every TODO with measured numbers.
+- [ ] T-014 · Video and article · `docs/notes/` · Gemini drafts, Chintan records and publishes, Codex fact-checks the draft against the demo run and measured costs · Fill every TODO with measured numbers. Measured so far: push → gate pending 3.9 s (one sample, T-004).
 
 ## Done
 
