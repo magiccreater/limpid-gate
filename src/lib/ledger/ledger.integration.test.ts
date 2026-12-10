@@ -204,7 +204,14 @@ describe.skipIf(!RUN)("T-005 ledger access rules (local stack)", () => {
     const ev = ok(
       await svc.from("evidence").insert({ installation_id: J.installation, revision_id: J.revision, kind: "secret_scan", source: "limpid-scanner", attempt_num: 1, status: "pass", created_at: backdated, completed_at: backdated }).select("created_at, completed_at").single(),
     );
-    for (const t of [gd.evaluated_at, so.signed_at, ev.created_at, ev.completed_at]) expect(Date.parse(t)).toBeGreaterThan(before);
+    const after = Date.now() + 60_000;
+    for (const t of [gd.evaluated_at, so.signed_at, ev.created_at, ev.completed_at]) {
+      expect(Date.parse(t)).toBeGreaterThan(before);
+      expect(Date.parse(t)).toBeLessThan(after);
+    }
+    // A future-dated caller value is ignored too.
+    const future = ok(await svc.from("gate_decisions").insert({ installation_id: J.installation, revision_id: J.revision, decision: "fail", evaluated_at: "2999-01-01T00:00:00Z" }).select("evaluated_at").single());
+    expect(Date.parse(future.evaluated_at)).toBeLessThan(after);
   });
 
   it("test_ac_005_ac_011: in-flight evidence moves forward once, keeps its provenance, then is frozen", async () => {
@@ -215,6 +222,7 @@ describe.skipIf(!RUN)("T-005 ledger access rules (local stack)", () => {
     refused((await svc.from("evidence").update({ attempt_num: 2 }).eq("id", ev.id)) as Res, /identity/);
     ok(await svc.from("evidence").update({ status: "running" }).eq("id", ev.id));
     refused((await svc.from("evidence").update({ model_id: "au.anthropic.claude" }).eq("id", ev.id)) as Res, /identity/);
+    refused((await svc.from("evidence").update({ producer_app_id: 999 }).eq("id", ev.id)) as Res, /identity/);
     refused((await svc.from("evidence").update({ status: "pending" }).eq("id", ev.id)) as Res, /running to pending/);
     const done = ok(await svc.from("evidence").update({ status: "pass" }).eq("id", ev.id).select("completed_at").single());
     expect(done.completed_at).not.toBeNull();
@@ -267,9 +275,22 @@ describe.skipIf(!RUN)("T-005 ledger access rules (local stack)", () => {
     );
     const of = (role: string) => grants.filter((g) => g.grantee === role);
     expect(of("anon")).toEqual([]);
-    expect(of("authenticated").every((g) => g.privs === "SELECT")).toBe(true);
-    expect(of("authenticated").map((g) => g.table_name)).not.toContain("webhook_deliveries");
-    expect(of("service_role").some((g) => g.privs.includes("TRUNCATE"))).toBe(false);
+    // authenticated: exactly SELECT on the nine readable tables, nothing on webhook_deliveries.
+    expect(of("authenticated").map((g) => `${g.table_name}:${g.privs}`).sort()).toEqual(
+      TABLES.filter((t) => t !== "webhook_deliveries").map((t) => `${t}:SELECT`).sort(),
+    );
+    for (const g of of("service_role")) expect(g.privs, g.table_name).not.toMatch(/TRUNCATE|TRIGGER|REFERENCES/);
+    expect(sql(`select table_name from information_schema.role_table_grants where table_schema = 'public' and table_name in (${list}) and grantee = 'PUBLIC'`)).toEqual([]);
+
+    // Every guard trigger exists (the cascade below would hide a missing revisions_no_truncate).
+    const triggers = sql(`select tgname from pg_trigger t join pg_class c on c.oid = t.tgrelid where c.relnamespace = 'public'::regnamespace and not t.tgisinternal and t.tgenabled = 'O'`).map((r) => r.tgname);
+    for (const name of [
+      "gate_decisions_append_only", "gate_decisions_no_truncate", "gate_decisions_stamp",
+      "signoffs_append_only", "signoffs_no_truncate", "signoffs_stamp",
+      "evidence_guard", "evidence_no_truncate", "evidence_stamp",
+      "revisions_immutable", "revisions_no_truncate", "revisions_stamp",
+      "pull_requests_identity", "repos_identity", "installations_identity",
+    ]) expect(triggers, `trigger ${name} enabled`).toContain(name);
 
     const owners = sql(`select distinct tableowner from pg_tables where schemaname = 'public' and tablename in (${list})`);
     expect(owners.map((o) => o.tableowner)).not.toContain("service_role");
