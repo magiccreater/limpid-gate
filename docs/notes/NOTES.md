@@ -45,6 +45,7 @@ Limpid Gate is a new, standalone GitHub App and AWS Amplify Gen 3 web applicatio
 - **Ship the live Amplify URL on Day 1–2:** Retiring deployment risk early kept the whole team focused on real end-to-end behavior instead of last-minute hosting surprises.
 - **Keep pure logic isolated and unit-tested:** Making the diff scanner and model-family registry pure functions (no I/O, no network, no clock) made adversarial testing fast and deterministic.
 - **Cut scope ruthlessly for v1:** Deferring custom task boards, PM importers, public arbitrary-PR scanning, and cloud code runners kept the core gate sharp and auditable. *(TODO: measure and record actual GitHub App install time.)*
+- **Early live enforcement timing (T-004):** Measured **3.9 s** and **4.8 s** (about 4–5 seconds) from push to `limpid/gate` moving to `pending` on `magiccreater/limpid-gate-demo` (GitHub refused merge with HTTP 405). *(TODO: run multi-sample benchmark and record p95.)*
 - [ ] TODO: Add final lessons from production load/cold-start checks and friend/beta repo install test.
 
 ## (e) Cost of Running the App
