@@ -17,3 +17,6 @@ Installed the kit in shared mode so Claude and Gemini use the same project brain
 
 ## 2026-12-09 · The gate reconciles from GitHub's current state
 Every event re-reads the PR head and all check runs and publishes only on disagreement, then re-reads, so delivery order and races converge. Replaced by the ledger evaluator in T-007.
+
+## 2026-12-10 · Codex is the third, independent reviewer
+Codex (an OpenAI model) owns no code. It reviews every PR alongside the other builder and is required on gate, API, migration, worker and contract changes. Its PR #4 findings (delivery order, races) shaped the reconcile design. Three agents from three model families mirror the quorum rule the product enforces.

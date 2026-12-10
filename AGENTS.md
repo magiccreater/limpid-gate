@@ -18,7 +18,7 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 
 # Limpid Gate: how the two agents work together
 
-Two AI agents build this repo: **Claude** (Claude Code) and **Gemini** (Antigravity / Gemini CLI). The human owner (Chintan) has final say and is the only one who approves anything that goes outside this machine.
+Three AI agents work on this repo: **Claude** (Claude Code) and **Gemini** (Antigravity / Gemini CLI) build it, and **Codex** (OpenAI Codex CLI) reviews it. That gives three different model families, the same independence rule Limpid Gate enforces for its users. The human owner (Chintan) has final say and is the only one who approves anything that goes outside this machine.
 
 ## Ownership (don't edit another agent's area without asking in the PR)
 
@@ -27,6 +27,7 @@ Two AI agents build this repo: **Claude** (Claude Code) and **Gemini** (Antigrav
 | `src/lib/gate/`, `src/app/api/`, `migrations/`, `amplify.jsonc`, `functions/` (Lambda worker), Bedrock reviewer code, deploys | Claude |
 | `src/lib/scanner/`, `src/lib/models/`, `test/fixtures/`, the demo repo `magiccreater/limpid-gate-demo`, `docs/notes/` | Gemini |
 | `src/lib/contracts.ts` | Shared: change only in a PR reviewed by the other agent |
+| No code area | Codex: independent reviewer of every PR (see Workflow 3), and second opinion on plans and designs. Implements only when Chintan assigns it a task, in its own worktree. |
 
 ## Workflow
 
@@ -37,9 +38,10 @@ Two AI agents build this repo: **Claude** (Claude Code) and **Gemini** (Antigrav
    | `/home/chintan/projects/limpid-gate` | **Chintan only** (merging, deploying) | always `main`. No agent edits, commits or switches branches here. |
    | `/home/chintan/projects/limpid-gate-claude` | Claude | `claude/<topic>` |
    | `/home/chintan/projects/limpid-gate-gemini` | Gemini | `gemini/<topic>` |
+   | `/home/chintan/projects/limpid-gate-codex` | Codex (only when assigned a task; reviews use a throwaway worktree) | `codex/<topic>` |
 
    - Create yours once, from the main folder: `git worktree add ../limpid-gate-<agent> -b <agent>/<topic> main`. Start a new topic inside your own worktree with `git switch -c <agent>/<topic> origin/main`.
-   - The same rule applies to every other repo, the demo repo included: `limpid-gate-demo` stays on `main` for Chintan; agents use `limpid-gate-demo-claude` and `limpid-gate-demo-gemini`.
+   - The same rule applies to every other repo, the demo repo included: `limpid-gate-demo` stays on `main` for Chintan; agents use `limpid-gate-demo-claude`, `limpid-gate-demo-gemini` and `limpid-gate-demo-codex`.
    - Never copy, move or delete files in another agent's worktree. `.secrets/` and `amplify.local.json` are per-worktree and never committed.
    - Run `git branch --show-current` and `pwd` before every commit.
 
@@ -47,8 +49,8 @@ Two AI agents build this repo: **Claude** (Claude Code) and **Gemini** (Antigrav
 
 2. Before opening a PR, run all of these and paste the result in the PR description:
    `npm run lint && npm run typecheck && npm test && npm run build`
-3. Open a PR with `gh pr create`. The **other** agent reviews it.
-4. The reviewer checks: the change matches `src/lib/contracts.ts`; tests cover the rules it claims; no secrets, no account ids, no personal data; nothing runs user-supplied code; untrusted text (diffs, PR bodies, model output) never gets authority. The reviewer posts findings with `gh pr review` (comment or request changes), never approves its own work.
+3. Open a PR with `gh pr create`. The **other** builder (Claude or Gemini) reviews it, and **Codex** reviews it as the third family. Codex's review is required for anything in `src/lib/gate/`, `src/app/api/`, `migrations/`, `functions/` or `src/lib/contracts.ts`, and optional for docs and notes. Codex labels findings P1 (blocking) or P2 (should fix).
+4. The reviewer checks: the change matches `src/lib/contracts.ts`; tests cover the rules it claims; no secrets, no account ids, no personal data; nothing runs user-supplied code; untrusted text (diffs, PR bodies, model output) never gets authority. The reviewer posts findings with `gh pr review` (comment or request changes), never approves its own work. All three agents post as the owner's GitHub account, so reviews are comments with the verdict in the first line (`approved (<sha>)` / `changes needed (<sha>)`), and every new head commit needs a fresh review.
 5. The owner (Chintan) merges after the review is clean.
 
 ## Hard rules
