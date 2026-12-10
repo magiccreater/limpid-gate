@@ -15,7 +15,11 @@ export interface GateGitHub {
   getPull(prNumber: number): Promise<PullSnapshot>;
   /** `complete: false` means GitHub had more runs than we could read. */
   listCheckRuns(sha: string): Promise<{ runs: ObservedCheckRun[]; complete: boolean; totalCount: number }>;
-  publish(sha: string, verdict: SpikeVerdict): Promise<void>;
+  /**
+   * Queue the verdict for publishing and try to send it now. Resolves false when
+   * the send was deferred to the outbox's retry (GitHub failed); void or true when sent.
+   */
+  publish(sha: string, verdict: SpikeVerdict): Promise<boolean | void>;
 }
 
 export interface ReconcileResult {
@@ -23,6 +27,8 @@ export interface ReconcileResult {
   headSha: string | null;
   verdict: SpikeVerdict["kind"] | "skipped";
   published: number;
+  /** True when a publish is queued for retry instead of sent; the outbox owns it now. */
+  deferred?: boolean;
   converged: boolean;
 }
 
@@ -76,8 +82,12 @@ export async function reconcileGate(
     if (matches(newestOurs, verdict)) {
       return { prNumber, headSha, verdict: verdict.kind, published, converged: true };
     }
-    await gh.publish(headSha, verdict);
+    const sent = await gh.publish(headSha, verdict);
     published++;
+    if (sent === false) {
+      // Re-reading now would only see the old check run and queue duplicates.
+      return { prNumber, headSha, verdict: verdict.kind, published, converged: false, deferred: true };
+    }
   }
   return { prNumber, headSha, verdict: verdict?.kind ?? "skipped", published, converged: false };
 }
