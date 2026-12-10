@@ -14,6 +14,8 @@ export const BASE_DELAY_MS = 5_000;
 export const LEASE_MS = 60_000;
 /** Inside a webhook (GitHub waits 10 s) and well under LEASE_MS for the drain endpoint. */
 export const DEFAULT_BUDGET_MS = 6_000;
+/** A webhook's whole budget, counted from when the request arrives. */
+export const WEBHOOK_BUDGET_MS = 8_000;
 
 export interface JobRunner {
   /** Reconciles the job's PR against GitHub's current state. Throws on failure. */

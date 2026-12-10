@@ -238,6 +238,59 @@ describe("handleWebhook (T-006)", () => {
     expect(store.deliveries.get("d-11")).toMatchObject({ status: "processed", lastError: null });
   });
 
+  it("a burst of deliveries for one PR: all answer 200, one job, covered by whichever run holds it", async () => {
+    const { store, gh, deps, logs } = setup();
+    gh.addCi(A, "success");
+    // Slow GitHub, so the deliveries really overlap.
+    const getPull = gh.getPull.bind(gh);
+    gh.getPull = async () => {
+      await new Promise((r) => setTimeout(r, 30));
+      return getPull();
+    };
+    const results = await Promise.all([
+      handleWebhook(delivery("burst-1", "pull_request", { ...prOpened, action: "synchronize" }), deps),
+      handleWebhook(delivery("burst-2", "check_run", ciCompleted(A)), deps),
+      handleWebhook(delivery("burst-3", "check_run", ciCompleted(A)), deps),
+    ]);
+    expect(results.map((r) => r.status)).toEqual([200, 200, 200]);
+    expect(store.jobs).toHaveLength(1);
+    expect(store.jobs[0].status).toBe("done");
+    expect(["burst-1", "burst-2", "burst-3"].map((d) => store.deliveries.get(d)?.status)).toEqual(["processed", "processed", "processed"]);
+    expect(logs.some((l) => Array.isArray(l.coveredByConcurrentRun))).toBe(true);
+    expect(gh.gate()?.conclusion).toBe("success");
+  });
+
+  it("enqueueing during a held lease resets it: the new run leases the job, the old holder can't record", async () => {
+    const { store } = setup();
+    const pr = { githubInstallationId: INSTALL, owner: "acme", repo: "demo", prNumber: 1 };
+    const id = await store.enqueueReconcile(pr);
+    const t0 = new Date();
+    const [held] = await store.takeDue(t0, new Date(t0.getTime() + LEASE_MS), 10, [id]);
+    expect(await store.takeDue(new Date(), new Date(Date.now() + LEASE_MS), 10, [id])).toEqual([]);
+    expect(await store.enqueueReconcile(pr)).toBe(id); // a new event for the same PR
+    const [fresh] = await store.takeDue(new Date(), new Date(Date.now() + 2 * LEASE_MS), 10, [id]);
+    expect(fresh?.id).toBe(id);
+    expect(await store.finishJob(held, 1, "done")).toBe(false);
+    expect(await store.finishJob(fresh, 1, "done")).toBe(true);
+  });
+
+  it("the webhook budget counts from the request's arrival", async () => {
+    const { store, gh, deps } = setup();
+    gh.addCi(A, "success");
+    let clock = 1_000_000;
+    deps.now = () => new Date(clock);
+    // Finding the PRs eats the whole budget, so the job isn't started and the delivery fails (and can be redelivered).
+    const enqueue = store.enqueueReconcile.bind(store);
+    store.enqueueReconcile = async (pr) => {
+      clock += 9_000;
+      return enqueue(pr);
+    };
+    const res = await handleWebhook(delivery("slow-1", "pull_request", prOpened), deps);
+    expect(res.status).toBe(500);
+    expect(gh.published).toEqual([]);
+    expect(store.jobs[0].status).toBe("pending");
+  });
+
   it("a closed PR's job finishes without publishing", async () => {
     const { store, gh, deps } = setup();
     gh.pull.state = "closed";

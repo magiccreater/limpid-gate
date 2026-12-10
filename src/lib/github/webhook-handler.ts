@@ -14,7 +14,7 @@
  *    with backoff by the drain endpoint as well.
  */
 import type { LedgerStore, PrRef } from "../ledger/store";
-import { runReconcileJobs, type JobRunner } from "../gate/jobs";
+import { runReconcileJobs, WEBHOOK_BUDGET_MS, type JobRunner } from "../gate/jobs";
 import { reconcileGate, type GateGitHub } from "../gate/reconcile";
 import { isTrusted, type TrustedCheck } from "../gate/spike";
 import { verifyWebhookSignature } from "./signature";
@@ -86,7 +86,25 @@ async function affectedPrs(deps: WebhookDeps, eventName: string | null, payload:
   return { ignored: eventName ?? "no event" };
 }
 
+/**
+ * Waits, until the deadline, for jobs another runner is holding. A job can only
+ * finish "done" under a lease taken after our enqueue (enqueueing resets any
+ * older lease), so "done" means a run that started after our event covered it.
+ */
+async function waitForJobs(store: LedgerStore, ids: number[], deadline: number, now: () => Date): Promise<number[]> {
+  let open = ids;
+  while (open.length > 0) {
+    const statuses = await Promise.all(open.map((id) => store.jobStatus(id)));
+    open = open.filter((_, i) => statuses[i] !== "done");
+    if (open.length === 0 || now().getTime() >= deadline) break;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  return open;
+}
+
 export async function handleWebhook(request: Request, deps: WebhookDeps): Promise<Response> {
+  const now = deps.now ?? (() => new Date());
+  const deadline = now().getTime() + WEBHOOK_BUDGET_MS;
   const log = deps.log ?? ((e) => console.log(JSON.stringify({ source: "github-webhook", ...e })));
   const rawBody = await request.text();
   if (!verifyWebhookSignature(deps.secret, rawBody, request.headers.get("x-hub-signature-256"))) {
@@ -123,8 +141,18 @@ export async function handleWebhook(request: Request, deps: WebhookDeps): Promis
     } else {
       const ids: number[] = [];
       for (const pr of affected.prs) ids.push(await deps.store.enqueueReconcile(pr));
-      const run = await runReconcileJobs(deps.store, jobRunner(deps), { ids, limit: ids.length, now: deps.now });
-      const unfinished = ids.filter((id) => !run.done.includes(id));
+      const run = await runReconcileJobs(deps.store, jobRunner(deps), {
+        ids,
+        limit: ids.length,
+        now,
+        budgetMs: Math.max(0, deadline - now().getTime()),
+      });
+      // A job another delivery is running right now (a burst on one push) counts once that run is done.
+      const notOurs = ids.filter((id) => !run.done.includes(id) && !run.retried.includes(id) && !run.dead.includes(id));
+      const waiting = notOurs.length ? await waitForJobs(deps.store, notOurs, deadline, now) : [];
+      const covered = notOurs.filter((id) => !waiting.includes(id));
+      if (covered.length) log({ delivery, eventName, coveredByConcurrentRun: covered });
+      const unfinished = ids.filter((id) => run.retried.includes(id) || run.dead.includes(id) || waiting.includes(id));
       if (unfinished.length > 0) {
         throw new Error(`reconcile jobs ${unfinished.join(", ")} not done (retried ${run.retried.length}, dead ${run.dead.length}, skipped ${run.skipped.length})`);
       }

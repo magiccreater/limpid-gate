@@ -162,6 +162,27 @@ describe.skipIf(!RUN)("T-006 ledger store and reconcile jobs (local stack)", () 
     expect(await store.finishJob(stolen, 1, "done")).toBe(true);
   });
 
+  it("a burst of three deliveries for one PR on Postgres: all 200, one job, done", async () => {
+    const head = sha();
+    const gh = new FakeRepo(head);
+    const getPull = gh.getPull.bind(gh);
+    gh.getPull = async () => {
+      await new Promise((r) => setTimeout(r, 50));
+      return getPull();
+    };
+    const deps: WebhookDeps = { secret: SECRET, trusted: parseTrustedChecks("15368:verify"), ourAppId: 777, store, github: async () => gh, log: () => {} };
+    const installation = randomInt(1, 2 ** 40);
+    const payload = { action: "synchronize", installation: { id: installation }, repository: { name: "demo", owner: { login: "acme" } }, pull_request: { number: 1 } };
+    const ids = [1, 2, 3].map(() => `t006-burst-${randomBytes(6).toString("hex")}`);
+    const res = await Promise.all(ids.map((id) => handleWebhook(signed(id, payload), deps)));
+    expect(res.map((r) => r.status)).toEqual([200, 200, 200]);
+    const jobs = await svc.from("reconcile_jobs").select("status").eq("github_installation_id", installation);
+    expect(jobs.data?.map((j) => j.status)).toContain("done");
+    expect(jobs.data?.filter((j) => j.status === "pending")).toEqual([]);
+    const d = await svc.from("webhook_deliveries").select("status").in("delivery_id", ids);
+    expect(d.data?.map((x) => x.status)).toEqual(["processed", "processed", "processed"]);
+  });
+
   it("two runners racing for the same due job: only one leases it", async () => {
     const jobId = await store.enqueueReconcile(uniquePr());
     const now = new Date(Date.now() + 1_000);

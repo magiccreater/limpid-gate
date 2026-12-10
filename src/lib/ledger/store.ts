@@ -44,6 +44,8 @@ export interface LedgerStore {
   takeDue(now: Date, leaseUntil: Date, limit: number, ids?: number[]): Promise<ReconcileJob[]>;
   /** Records the outcome only if the caller still holds the lease; returns whether it did. */
   finishJob(job: ReconcileJob, attempts: number, outcome: JobOutcome): Promise<boolean>;
+  /** The job's status now, or null if there's no such job. */
+  jobStatus(id: number): Promise<"pending" | "done" | "dead" | null>;
 }
 
 const MAX_ERROR = 500;
@@ -138,6 +140,10 @@ export class MemoryLedgerStore implements LedgerStore {
       j.lastError = clip(outcome.error);
     }
     return true;
+  }
+
+  async jobStatus(id: number) {
+    return this.jobs.find((j) => j.id === id)?.status ?? null;
   }
 }
 
@@ -239,5 +245,11 @@ export class PostgresLedgerStore implements LedgerStore {
       .select("id");
     check(error, "finish job");
     return (data ?? []).length === 1;
+  }
+
+  async jobStatus(id: number) {
+    const { data, error } = await this.db.from("reconcile_jobs").select("status").eq("id", id).maybeSingle();
+    check(error, "read job");
+    return ((data as { status?: "pending" | "done" | "dead" } | null)?.status ?? null) as "pending" | "done" | "dead" | null;
   }
 }
