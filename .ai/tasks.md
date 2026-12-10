@@ -6,6 +6,7 @@ Owners follow the table in `AGENTS.md`. Exit checks come from the plan's schedul
 
 ## In progress
 
+- [ ] T-005 · Ledger schema and migrations with RLS · `migrations/`, `src/lib/ledger/` · Claude · since 2026-12-10 · Two migrations, 11 local integration tests (`LIMPID_DB_TESTS=1`). Adversarial test 1 passes locally. In review; deploying to preview needs Chintan's go-ahead.
 - [ ] T-004 · Prove GitHub refuses the merge on the demo repo · `scripts/t004/`, demo ruleset · Claude · since 2026-12-10 · Passed live on 2026-12-10 (merge refused with HTTP 405 while `limpid/gate` was pending; pending 3.9 s after push). PR #6 awaiting review.
 - [ ] T-003 · Install god-of-code-kit and seed the project brain · `.ai/`, `.claude/`, `AGENTS.md`, `GEMINI.md` · Claude · since 2026-12-10 · PR from `claude/install-kit`.
 
@@ -13,7 +14,6 @@ Owners follow the table in `AGENTS.md`. Exit checks come from the plan's schedul
 
 ## Todo
 
-- [ ] T-005 · Ledger schema and migrations with RLS · `migrations/`, `amplify.jsonc` · Claude · Tables per the plan (`pull_requests`, `revisions`, `evidence`, `gate_decisions`, sign-offs, deliveries). Adversarial test 1: a forged browser write to `evidence` or `gate_decisions` is denied.
 - [ ] T-006 · Webhook dedupe and outbox · `src/app/api/github/` · Claude · Depends on T-005. Test 11: the same delivery twice is processed once. Replaces the spike's "next event repairs it" gap.
 - [ ] T-007 · Gate evaluator over the ledger with attempt numbers · `src/lib/gate/` · Claude · Depends on T-005. Tests 2–5 and 10: stale on push or policy change, latest attempt wins, late results never green, pending blocks.
 - [ ] T-008 · Lambda review worker with two Bedrock reviewers · `functions/` · Claude · Schema-validated JSON, invalid output or timeout = fail (test 8), server-side allow-list of reviewer model ids, daily budget cap, cost metering. Uses `src/lib/scanner` and `src/lib/models`.
