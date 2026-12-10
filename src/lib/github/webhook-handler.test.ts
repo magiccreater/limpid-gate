@@ -1,31 +1,33 @@
 import { createHmac } from "node:crypto";
-import { describe, expect, it } from "vitest";
-import { MemoryLedgerStore, type Verdict } from "../ledger/store";
-import { drainOutbox, MAX_ATTEMPTS, backoffMs } from "../gate/outbox";
+import { describe, expect, it, vi } from "vitest";
+import { MemoryLedgerStore } from "../ledger/store";
+import { MAX_ATTEMPTS, backoffMs, runReconcileJobs, LEASE_MS } from "../gate/jobs";
 import { GATE_CHECK_NAME, type PullSnapshot } from "../gate/reconcile";
-import { parseTrustedChecks, type ObservedCheckRun } from "../gate/spike";
+import { parseTrustedChecks, type ObservedCheckRun, type SpikeVerdict } from "../gate/spike";
 import { drainAuth } from "../server/drain-auth";
-import { handleWebhook, outboxSender, type RepoGitHub, type WebhookDeps } from "./webhook-handler";
+import { handleWebhook, jobRunner, type RepoGitHub, type WebhookDeps } from "./webhook-handler";
 
 const SECRET = "test-webhook-secret";
 const OUR_APP = 777;
 const CI = 15368;
 const A = "a".repeat(40);
-const B = "b".repeat(40);
 const INSTALL = 42;
 
-/** In-memory GitHub for one repo: one PR, check runs, publish calls (optionally failing). */
+/** In-memory GitHub for one repo: one PR, check runs, publishes (optionally failing). */
 class FakeRepo implements RepoGitHub {
   nextId = 1;
   runs: ObservedCheckRun[] = [];
   pull: PullSnapshot = { number: 1, state: "open", headSha: A, isFork: false };
-  published: { sha: string; verdict: Verdict }[] = [];
+  published: { sha: string; verdict: SpikeVerdict["kind"] }[] = [];
   failPublishes = 0;
   failGetPull = 0;
   calls = 0;
 
   addCi(sha: string, conclusion: string | null, status = "completed") {
     this.runs.push({ id: this.nextId++, name: "verify", headSha: sha, status, conclusion, producerAppId: CI });
+  }
+  gate() {
+    return this.runs.filter((r) => r.name === GATE_CHECK_NAME && r.headSha === this.pull.headSha).sort((a, b) => b.id - a.id)[0];
   }
   async getPull() {
     this.calls++;
@@ -44,19 +46,19 @@ class FakeRepo implements RepoGitHub {
     this.calls++;
     return this.pull.headSha === sha ? [this.pull.number] : [];
   }
-  async publishCheck(sha: string, check: { verdict: Verdict }) {
+  async publish(sha: string, verdict: SpikeVerdict) {
     this.calls++;
     if (this.failPublishes > 0) {
       this.failPublishes--;
       throw new Error("GitHub POST /check-runs failed: 503");
     }
-    this.published.push({ sha, verdict: check.verdict });
+    this.published.push({ sha, verdict: verdict.kind });
     this.runs.push({
       id: this.nextId++,
       name: GATE_CHECK_NAME,
       headSha: sha,
-      status: check.verdict === "pending" ? "in_progress" : "completed",
-      conclusion: check.verdict === "pending" ? null : check.verdict === "pass" ? "success" : "failure",
+      status: verdict.kind === "pending" ? "in_progress" : "completed",
+      conclusion: verdict.kind === "pending" ? null : verdict.kind === "pass" ? "success" : "failure",
       producerAppId: OUR_APP,
     });
   }
@@ -87,27 +89,34 @@ function delivery(id: string, event: string, payload: object, secret = SECRET) {
   });
 }
 
-const prOpened = { action: "opened", installation: { id: INSTALL }, repository: { name: "demo", owner: { login: "acme" } }, pull_request: { number: 1 } };
+const repo = { name: "demo", owner: { login: "acme" } };
+const prOpened = { action: "opened", installation: { id: INSTALL }, repository: repo, pull_request: { number: 1 } };
+const ciCompleted = (sha: string) => ({
+  action: "completed",
+  installation: { id: INSTALL },
+  repository: repo,
+  check_run: { name: "verify", head_sha: sha, app: { id: CI }, pull_requests: [{ number: 1 }] },
+});
+/** A clock past any backoff, so every pending job is due. */
+const later = () => new Date(Date.now() + 10 * 60_000);
 
 describe("handleWebhook (T-006)", () => {
   it("test_ac_001: the same delivery twice is processed once (adversarial test 11)", async () => {
     const { store, gh, deps } = setup();
     gh.addCi(A, "success");
 
-    const first = await handleWebhook(delivery("d-1", "pull_request", prOpened), deps);
-    expect(first.status).toBe(200);
+    expect((await handleWebhook(delivery("d-1", "pull_request", prOpened), deps)).status).toBe(200);
     const callsAfterFirst = gh.calls;
     expect(gh.published).toEqual([{ sha: A, verdict: "pass" }]);
 
     const second = await handleWebhook(delivery("d-1", "pull_request", prOpened), deps);
-    expect(second.status).toBe(200);
     expect(await second.json()).toEqual({ ok: true, duplicate: true });
     expect(gh.calls).toBe(callsAfterFirst);
-    expect(store.outbox).toHaveLength(1);
+    expect(store.jobs).toHaveLength(1);
     expect(store.deliveries.get("d-1")).toMatchObject({ status: "processed", attempts: 1 });
   });
 
-  it("test_ac_002: a failed delivery is recorded, then processed when GitHub redelivers it", async () => {
+  it("test_ac_002: a failed delivery is recorded and its job queued; GitHub's redelivery repairs it", async () => {
     const { store, gh, deps } = setup();
     gh.addCi(A, "success");
     gh.failGetPull = 1;
@@ -115,66 +124,77 @@ describe("handleWebhook (T-006)", () => {
     const failed = await handleWebhook(delivery("d-2", "pull_request", prOpened), deps);
     expect(failed.status).toBe(500);
     expect(store.deliveries.get("d-2")).toMatchObject({ status: "failed", attempts: 1 });
-    expect(store.deliveries.get("d-2")?.lastError).toMatch(/502/);
+    expect(store.deliveries.get("d-2")?.lastError).toMatch(/not done/);
+    expect(store.jobs[0]).toMatchObject({ status: "pending", attempts: 1 });
+    expect(store.jobs[0].lastError).toMatch(/502/);
 
+    // The redelivery makes the backed-off job due again and runs it.
     const redelivered = await handleWebhook(delivery("d-2", "pull_request", prOpened), deps);
     expect(redelivered.status).toBe(200);
     expect(store.deliveries.get("d-2")).toMatchObject({ status: "processed", attempts: 2, lastError: null });
+    expect(store.jobs).toHaveLength(1);
+    expect(store.jobs[0]).toMatchObject({ status: "done", attempts: 2 });
     expect(gh.published).toEqual([{ sha: A, verdict: "pass" }]);
   });
 
-  it("test_ac_003: a verdict is queued in the outbox before it is sent", async () => {
+  it("test_ac_003: the job is queued before GitHub is called, and one pending job is kept per PR", async () => {
     const { store, gh, deps } = setup();
     gh.addCi(A, "success");
     const order: string[] = [];
-    const enqueue = store.enqueuePublish.bind(store);
-    store.enqueuePublish = async (r) => {
-      order.push(`enqueue:${r.verdict}`);
-      return enqueue(r);
+    const enqueue = store.enqueueReconcile.bind(store);
+    store.enqueueReconcile = async (pr) => {
+      order.push("enqueue");
+      return enqueue(pr);
     };
-    const publish = gh.publishCheck.bind(gh);
-    gh.publishCheck = async (sha, check) => {
-      order.push(`send:${check.verdict}`);
-      return publish(sha, check);
+    const getPull = gh.getPull.bind(gh);
+    gh.getPull = async () => {
+      order.push("github");
+      return getPull();
     };
-
     await handleWebhook(delivery("d-3", "pull_request", prOpened), deps);
-    expect(order).toEqual(["enqueue:pass", "send:pass"]);
-    expect(store.outbox[0]).toMatchObject({ status: "sent", headSha: A, prNumber: 1, githubInstallationId: INSTALL, attempts: 1 });
+    expect(order[0]).toBe("enqueue");
+    expect(order).toContain("github");
+    expect(store.jobs[0]).toMatchObject({ status: "done", prNumber: 1, githubInstallationId: INSTALL, owner: "acme", repo: "demo" });
+
+    // Two failing deliveries for the same PR share one pending job.
+    gh.failGetPull = 2;
+    await handleWebhook(delivery("d-3b", "check_run", ciCompleted(A)), deps);
+    await handleWebhook(delivery("d-3c", "check_run", ciCompleted(A)), deps);
+    expect(store.jobs.filter((j) => j.status === "pending")).toHaveLength(1);
+    expect(store.jobs).toHaveLength(2);
   });
 
-  it("a publish GitHub refuses is deferred to the outbox, and the delivery still counts as processed", async () => {
+  it("test_ac_004: an older verdict can never be replayed over a newer one for the same head (code-reviewer high)", async () => {
+    const { store, gh, deps } = setup();
+    // 1. CI passes, but publishing "pass" fails: the PR's job waits to retry.
+    gh.addCi(A, "success");
+    gh.failPublishes = 1;
+    expect((await handleWebhook(delivery("d-4a", "pull_request", prOpened), deps)).status).toBe(500);
+    expect(gh.published).toEqual([]);
+    // 2. A trusted check fails on the same head; its webhook runs the PR's job: "fail" is published.
+    gh.addCi(A, "failure");
+    expect((await handleWebhook(delivery("d-4b", "check_run", ciCompleted(A)), deps)).status).toBe(200);
+    expect(gh.gate()?.conclusion).toBe("failure");
+    // 3. A later retry or drain reads current state: still "fail", and "pass" is never sent.
+    await store.enqueueReconcile({ githubInstallationId: INSTALL, owner: "acme", repo: "demo", prNumber: 1 });
+    await runReconcileJobs(store, jobRunner(deps), { now: later });
+    expect(gh.published.map((p) => p.verdict)).toEqual(["fail"]);
+    expect(gh.gate()?.conclusion).toBe("failure");
+  });
+
+  it("a deferred job is retried by the drain and ends in GitHub's current state", async () => {
     const { store, gh, deps } = setup();
     gh.addCi(A, "success");
     gh.failPublishes = 1;
-
-    const res = await handleWebhook(delivery("d-4", "pull_request", prOpened), deps);
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { results: { deferred?: boolean; published: number }[] };
-    expect(body.results[0]).toMatchObject({ deferred: true, published: 1 });
-    expect(store.outbox).toHaveLength(1);
-    expect(store.outbox[0]).toMatchObject({ status: "pending", attempts: 1 });
-    expect(store.deliveries.get("d-4")?.status).toBe("processed");
-  });
-
-  it("drains another repo's queued row through that repo's own client, not this request's", async () => {
-    const { store, deps } = setup();
-    const C = "c".repeat(40);
-    const repos: Record<string, FakeRepo> = { demo: new FakeRepo(), other: new FakeRepo() };
-    repos.demo.addCi(A, "success");
-    repos.other.pull.headSha = C;
-    deps.github = async (_installation, _owner, repo) => repos[repo];
-    await store.enqueuePublish({ githubInstallationId: 99, owner: "acme", repo: "other", prNumber: 1, headSha: C, verdict: "fail", title: "t", summary: "s" });
-
-    await handleWebhook(delivery("d-7", "pull_request", prOpened), deps);
-    expect(repos.other.published).toEqual([{ sha: C, verdict: "fail" }]);
-    expect(repos.demo.published).toEqual([{ sha: A, verdict: "pass" }]);
-    expect(store.outbox.map((r) => r.status)).toEqual(["sent", "sent"]);
+    await handleWebhook(delivery("d-5", "pull_request", prOpened), deps);
+    const r = await runReconcileJobs(store, jobRunner(deps), { now: later });
+    expect(r.done).toEqual([1]);
+    expect(gh.gate()?.conclusion).toBe("success");
   });
 
   it("rejects a bad signature before touching the ledger, and a missing delivery id", async () => {
     const { store, deps } = setup();
-    expect((await handleWebhook(delivery("d-5", "pull_request", prOpened, "wrong-secret"), deps)).status).toBe(401);
+    expect((await handleWebhook(delivery("d-6", "pull_request", prOpened, "wrong-secret"), deps)).status).toBe(401);
     const noId = delivery("x", "pull_request", prOpened);
     noId.headers.delete("x-github-delivery");
     expect((await handleWebhook(noId, deps)).status).toBe(400);
@@ -184,68 +204,145 @@ describe("handleWebhook (T-006)", () => {
   it("records ignored events as processed, so a redelivery is a cheap duplicate", async () => {
     const { store, gh, deps } = setup();
     const closed = { ...prOpened, action: "closed" };
-    expect(await (await handleWebhook(delivery("d-6", "pull_request", closed), deps)).json()).toMatchObject({ ignored: "closed" });
-    expect(store.deliveries.get("d-6")?.status).toBe("processed");
-    expect(await (await handleWebhook(delivery("d-6", "pull_request", closed), deps)).json()).toEqual({ ok: true, duplicate: true });
+    expect(await (await handleWebhook(delivery("d-7", "pull_request", closed), deps)).json()).toMatchObject({ ignored: "closed" });
+    expect(store.deliveries.get("d-7")?.status).toBe("processed");
+    expect(await (await handleWebhook(delivery("d-7", "pull_request", closed), deps)).json()).toEqual({ ok: true, duplicate: true });
     expect(gh.calls).toBe(0);
+  });
+
+  it("ledger failures: a claim that throws answers 500 and is logged; a finish that throws after the work still answers 200", async () => {
+    const { store, gh, deps, logs } = setup();
+    gh.addCi(A, "success");
+    store.claimDelivery = async () => {
+      throw new Error("ledger down");
+    };
+    expect((await handleWebhook(delivery("d-8", "pull_request", prOpened), deps)).status).toBe(500);
+    expect(logs.at(-1)).toMatchObject({ stage: "claim", error: "ledger down" });
+    expect(gh.calls).toBe(0);
+
+    const s2 = setup();
+    s2.gh.addCi(A, "success");
+    s2.store.finishDelivery = async () => {
+      throw new Error("write failed");
+    };
+    expect((await handleWebhook(delivery("d-9", "pull_request", prOpened), s2.deps)).status).toBe(200);
+    expect(s2.logs.some((l) => l.stage === "finish-ok")).toBe(true);
+    expect(s2.gh.published).toEqual([{ sha: A, verdict: "pass" }]);
+  });
+
+  it("a failure is never recorded over a processed delivery", async () => {
+    const { store } = setup();
+    await store.claimDelivery("d-11", "pull_request");
+    await store.finishDelivery("d-11", { ok: true });
+    await store.finishDelivery("d-11", { ok: false, error: "late failure from a racing request" });
+    expect(store.deliveries.get("d-11")).toMatchObject({ status: "processed", lastError: null });
+  });
+
+  it("a closed PR's job finishes without publishing", async () => {
+    const { store, gh, deps } = setup();
+    gh.pull.state = "closed";
+    expect((await handleWebhook(delivery("d-10", "pull_request", prOpened), deps)).status).toBe(200);
+    expect(store.jobs[0].status).toBe("done");
+    expect(gh.published).toEqual([]);
   });
 });
 
-describe("drainOutbox (T-006)", () => {
-  it("test_ac_004: a row for an older head is superseded and never sent", async () => {
-    const { store, gh, deps } = setup();
-    await store.enqueuePublish({ githubInstallationId: INSTALL, owner: "acme", repo: "demo", prNumber: 1, headSha: A, verdict: "pass", title: "t", summary: "s" });
-    gh.pull.headSha = B; // the agent pushed again
-    const result = await drainOutbox(store, outboxSender(deps));
-    expect(result.superseded).toEqual([1]);
-    expect(gh.published).toEqual([]);
-    expect(store.outbox[0].status).toBe("superseded");
-  });
-
-  it("test_ac_005: failed sends back off 5, 10, 20, 40 s and the row is dead after the 5th failure", async () => {
-    const { store, gh, deps } = setup();
-    gh.failPublishes = 100;
-    await store.enqueuePublish({ githubInstallationId: INSTALL, owner: "acme", repo: "demo", prNumber: 1, headSha: A, verdict: "fail", title: "t", summary: "s" });
+describe("runReconcileJobs (T-006)", () => {
+  it("test_ac_005: failed runs back off 5, 10, 20, 40 s and the job is dead after the 5th failure", async () => {
+    const { store } = setup();
+    await store.enqueueReconcile({ githubInstallationId: INSTALL, owner: "acme", repo: "demo", prNumber: 1 });
+    const runner = { run: vi.fn(async () => Promise.reject(new Error("GitHub 503"))) };
     let clock = 1_000_000;
     const now = () => new Date(clock);
     const delays: number[] = [];
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-      // Not due yet: nothing is taken.
-      if (attempt > 1) expect((await drainOutbox(store, outboxSender(deps), { now: () => new Date(store.outbox[0].nextAttemptAt.getTime() - 1) })).retried).toEqual([]);
-      if (attempt > 1) clock = store.outbox[0].nextAttemptAt.getTime();
-      const r = await drainOutbox(store, outboxSender(deps), { now });
+      if (attempt > 1) {
+        // One millisecond early: not due, not taken.
+        const early = await runReconcileJobs(store, runner, { now: () => new Date(store.jobs[0].nextAttemptAt.getTime() - 1) });
+        expect(early.retried).toEqual([]);
+        clock = store.jobs[0].nextAttemptAt.getTime();
+      }
+      const r = await runReconcileJobs(store, runner, { now });
       if (attempt < MAX_ATTEMPTS) {
         expect(r.retried).toEqual([1]);
-        delays.push(store.outbox[0].nextAttemptAt.getTime() - clock);
+        delays.push(store.jobs[0].nextAttemptAt.getTime() - clock);
       } else {
         expect(r.dead).toEqual([1]);
       }
     }
     expect(delays).toEqual([backoffMs(1), backoffMs(2), backoffMs(3), backoffMs(4)]);
     expect(delays).toEqual([5_000, 10_000, 20_000, 40_000]);
-    expect(store.outbox[0]).toMatchObject({ status: "dead", attempts: 5 });
-    expect(store.outbox[0].lastError).toMatch(/503/);
+    expect(store.jobs[0]).toMatchObject({ status: "dead", attempts: 5 });
+    expect(store.jobs[0].lastError).toMatch(/503/);
+    expect(runner.run).toHaveBeenCalledTimes(5);
   });
 
-  it("leases rows, so a second drain at the same moment doesn't send them again", async () => {
-    const { store, gh } = setup();
-    await store.enqueuePublish({ githubInstallationId: INSTALL, owner: "acme", repo: "demo", prNumber: 1, headSha: A, verdict: "pass", title: "t", summary: "s" });
-    const t = new Date(5_000_000);
-    const taken = await store.takeDue(t, new Date(t.getTime() + 60_000), 10);
-    expect(taken).toHaveLength(1);
-    expect(await store.takeDue(t, new Date(t.getTime() + 60_000), 10)).toEqual([]);
-    expect(gh.published).toEqual([]);
+  it("a runner whose lease expired can't record its outcome over the new holder's", async () => {
+    const { store } = setup();
+    await store.enqueueReconcile({ githubInstallationId: INSTALL, owner: "acme", repo: "demo", prNumber: 1 });
+    const t0 = new Date(5_000_000);
+    const [first] = await store.takeDue(t0, new Date(t0.getTime() + LEASE_MS), 10);
+    const t1 = new Date(t0.getTime() + LEASE_MS); // the first lease ran out
+    const [second] = await store.takeDue(t1, new Date(t1.getTime() + LEASE_MS), 10);
+    expect(second.id).toBe(first.id);
+    expect(await store.finishJob(first, 1, { retryAt: new Date(0), error: "late" })).toBe(false);
+    expect(await store.finishJob(second, 1, "done")).toBe(true);
+    expect(store.jobs[0]).toMatchObject({ status: "done", attempts: 1 });
+  });
+
+  it("stops taking jobs once the time budget is spent; skipped jobs stay pending", async () => {
+    const { store } = setup();
+    for (let n = 1; n <= 3; n++) await store.enqueueReconcile({ githubInstallationId: INSTALL, owner: "acme", repo: "demo", prNumber: n });
+    let clock = 9_000_000;
+    const runner = { run: vi.fn(async () => void (clock += 4_000)) };
+    const r = await runReconcileJobs(store, runner, { now: () => new Date(clock), budgetMs: 6_000 });
+    expect(r.done).toEqual([1, 2]);
+    expect(r.skipped).toEqual([3]);
+    expect(store.jobs[2].status).toBe("pending");
+  });
+
+  it("runs another repo's job through that repo's own client", async () => {
+    const { store, deps } = setup();
+    const repos: Record<string, FakeRepo> = { demo: new FakeRepo(), other: new FakeRepo() };
+    repos.demo.addCi(A, "success");
+    repos.other.addCi(A, "failure");
+    deps.github = async (_installation, _owner, name) => repos[name];
+    await store.enqueueReconcile({ githubInstallationId: INSTALL, owner: "acme", repo: "other", prNumber: 1 });
+    await store.enqueueReconcile({ githubInstallationId: INSTALL, owner: "acme", repo: "demo", prNumber: 1 });
+    await runReconcileJobs(store, jobRunner(deps));
+    expect(repos.other.published).toEqual([{ sha: A, verdict: "fail" }]);
+    expect(repos.demo.published).toEqual([{ sha: A, verdict: "pass" }]);
   });
 });
 
-describe("drainAuth (T-006)", () => {
+describe("drain endpoint auth (T-006)", () => {
   const good = "x".repeat(32);
-  it("test_ac_007: refuses a missing, short or wrong secret; accepts the right one", () => {
+  it("test_ac_007: drainAuth refuses a missing, short or wrong secret; accepts the right one", () => {
     expect(drainAuth(undefined, good)).toEqual({ ok: false, status: 503 });
     expect(drainAuth("short-secret", "short-secret")).toEqual({ ok: false, status: 503 });
     expect(drainAuth(good, null)).toEqual({ ok: false, status: 401 });
     expect(drainAuth(good, "y".repeat(32))).toEqual({ ok: false, status: 401 });
     expect(drainAuth(good, good.slice(1))).toEqual({ ok: false, status: 401 });
     expect(drainAuth(good, good)).toEqual({ ok: true });
+  });
+
+  it("test_ac_007: the route refuses before building any dependency or touching the ledger", async () => {
+    vi.resetModules();
+    const webhookDeps = vi.fn(() => {
+      throw new Error("must not be called");
+    });
+    vi.doMock("../server/deps", () => ({ webhookDeps }));
+    const { POST } = await import("../../app/api/internal/jobs/drain/route");
+    const call = (secret?: string) =>
+      POST(new Request("http://localhost/api/internal/jobs/drain", { method: "POST", headers: secret ? { "x-limpid-drain-secret": secret } : {} }));
+
+    vi.stubEnv("LIMPID_DRAIN_SECRET", good);
+    expect((await call()).status).toBe(401);
+    expect((await call("y".repeat(32))).status).toBe(401);
+    vi.stubEnv("LIMPID_DRAIN_SECRET", "too-short");
+    expect((await call("too-short")).status).toBe(503);
+    expect(webhookDeps).not.toHaveBeenCalled();
+    vi.unstubAllEnvs();
+    vi.doUnmock("../server/deps");
   });
 });

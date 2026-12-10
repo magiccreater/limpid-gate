@@ -6,7 +6,7 @@ Owners follow the table in `AGENTS.md`. Exit checks come from the plan's schedul
 
 ## In progress
 
-- [ ] T-006 · Webhook dedupe and publish outbox · `src/lib/github/webhook-handler.ts`, `src/lib/gate/outbox.ts`, `src/lib/ledger/store.ts`, `migrations/` · Claude · since 2026-12-10 · Builds on T-005 (PR #9). Adversarial test 11 passes (unit and local stack). Follow-up: schedule the drain endpoint and redeliver GitHub's failed deliveries.
+- [ ] T-006 · Webhook dedupe and reconcile jobs · `src/lib/github/webhook-handler.ts`, `src/lib/gate/jobs.ts`, `src/lib/ledger/store.ts`, `migrations/` · Claude · since 2026-12-10 · Builds on T-005 (PR #9). Adversarial test 11 passes (unit and local stack). Follow-up: schedule the drain endpoint and redeliver GitHub's failed deliveries.
 - [ ] T-005 · Ledger schema and migrations with RLS · `migrations/`, `src/lib/ledger/` · Claude · since 2026-12-10 · Two migrations, 11 local integration tests (`LIMPID_DB_TESTS=1`). Adversarial test 1 passes locally. In review; deploying to preview needs Chintan's go-ahead.
 - [ ] T-003 · Install god-of-code-kit and seed the project brain · `.ai/`, `.claude/`, `AGENTS.md`, `GEMINI.md` · Claude · since 2026-12-10 · PR from `claude/install-kit`.
 

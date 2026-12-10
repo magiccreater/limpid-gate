@@ -47,14 +47,14 @@ function repoGitHub(token: string, owner: string, repo: string): RepoGitHub {
       return { runs, complete: list.complete, totalCount: list.totalCount };
     },
     openPullsForCommit: (sha) => openPullsForCommit(token, owner, repo, sha),
-    async publishCheck(sha, check) {
+    async publish(sha, verdict) {
       await publishGateCheck(token, {
         owner,
         repo,
         headSha: sha,
-        conclusion: check.verdict === "pending" ? null : check.verdict === "pass" ? "success" : "failure",
-        title: check.title,
-        summary: check.summary,
+        conclusion: verdict.kind === "pending" ? null : verdict.kind === "pass" ? "success" : "failure",
+        title: verdict.kind === "pass" ? "Fresh evidence passed" : verdict.kind === "fail" ? "Evidence failed" : "Waiting for fresh evidence",
+        summary: verdict.summary,
       });
     },
   };

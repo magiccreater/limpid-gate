@@ -16,6 +16,21 @@ export function createAppJwt(appId: string, privateKeyPem: string, nowSeconds = 
   return `${header}.${payload}.${signer.sign(privateKeyPem).toString("base64url")}`;
 }
 
+/**
+ * A short error: method, path, status and GitHub's own `message` (clipped).
+ * Never the raw body, which can be large and ends up in job errors and logs.
+ */
+export async function githubError(method: string, path: string, response: Response): Promise<string> {
+  let message = "";
+  try {
+    const body = (await response.json()) as { message?: unknown };
+    if (typeof body?.message === "string") message = body.message.slice(0, 200);
+  } catch {
+    message = "";
+  }
+  return `GitHub ${method} ${path} failed: ${response.status}${message ? ` ${message}` : ""}`;
+}
+
 async function github<T>(path: string, token: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(`${GITHUB_API}${path}`, {
     ...init,
@@ -28,9 +43,7 @@ async function github<T>(path: string, token: string, init: RequestInit = {}): P
     },
     cache: "no-store",
   });
-  if (!response.ok) {
-    throw new Error(`GitHub ${init.method ?? "GET"} ${path} failed: ${response.status} ${await response.text()}`);
-  }
+  if (!response.ok) throw new Error(await githubError(init.method ?? "GET", path, response));
   return (await response.json()) as T;
 }
 

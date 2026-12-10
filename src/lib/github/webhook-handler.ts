@@ -5,22 +5,23 @@
  * 2. Claim the delivery in the ledger BEFORE any other work. A delivery already
  *    processed is a duplicate and does nothing. One seen but not finished (a
  *    crash, a failure, or GitHub's redelivery, which keeps the delivery id) is
- *    processed again: reconciling is idempotent.
- * 3. Reconcile the affected PRs. Publishing goes through the outbox: the
- *    verdict is queued, then the due rows are drained, each re-checked against
- *    the PR's current head before it is sent.
- * 4. Mark the delivery processed, or failed with the error (and answer 500).
+ *    processed again.
+ * 3. Queue one reconcile job per affected PR, then run just those jobs. A job
+ *    reads GitHub's current state and publishes if it disagrees, so a delayed
+ *    or repeated run can never replay an old verdict.
+ * 4. All jobs done: the delivery is processed (200). Otherwise it is failed
+ *    (500), so GitHub's redelivery can repair it, and the queued job is retried
+ *    with backoff by the drain endpoint as well.
  */
-import type { LedgerStore, OutboxRow, Verdict } from "../ledger/store";
-import { drainOutbox, type OutboxSender } from "../gate/outbox";
+import type { LedgerStore, PrRef } from "../ledger/store";
+import { runReconcileJobs, type JobRunner } from "../gate/jobs";
 import { reconcileGate, type GateGitHub } from "../gate/reconcile";
-import { isTrusted, type SpikeVerdict, type TrustedCheck } from "../gate/spike";
+import { isTrusted, type TrustedCheck } from "../gate/spike";
 import { verifyWebhookSignature } from "./signature";
 
-/** GitHub access for one installation's repo; `publishCheck` is used only by the outbox sender. */
-export interface RepoGitHub extends Omit<GateGitHub, "publish"> {
+/** GitHub access for one installation's repo. */
+export interface RepoGitHub extends GateGitHub {
   openPullsForCommit(sha: string): Promise<number[]>;
-  publishCheck(sha: string, check: { verdict: Verdict; title: string; summary: string }): Promise<void>;
 }
 
 export interface WebhookDeps {
@@ -33,35 +34,19 @@ export interface WebhookDeps {
   log?: (event: Record<string, unknown>) => void;
 }
 
-const TITLES: Record<Verdict, string> = {
-  pass: "Fresh evidence passed",
-  fail: "Evidence failed",
-  pending: "Waiting for fresh evidence",
-};
-
 const PULL_ACTIONS = ["opened", "synchronize", "reopened", "edited"];
 const CHECK_ACTIONS = ["created", "completed", "rerequested"];
 
-/** Sends outbox rows through each row's own installation; one GitHub client per repo per drain. */
-export function outboxSender(deps: Pick<WebhookDeps, "github">): OutboxSender {
-  const clients = new Map<string, Promise<RepoGitHub>>();
-  const client = (row: OutboxRow) => {
-    const key = `${row.githubInstallationId}/${row.owner}/${row.repo}`;
-    if (!clients.has(key)) clients.set(key, deps.github(row.githubInstallationId, row.owner, row.repo));
-    return clients.get(key)!;
-  };
+/** Runs each job through its own installation's GitHub client. */
+export function jobRunner(deps: Pick<WebhookDeps, "github" | "trusted" | "ourAppId">): JobRunner {
   return {
-    async currentHead(row) {
-      const pull = await (await client(row)).getPull(row.prNumber);
-      return pull.state === "open" ? pull.headSha : null;
-    },
-    async send(row) {
-      await (await client(row)).publishCheck(row.headSha, { verdict: row.verdict, title: row.title, summary: row.summary });
+    async run(job) {
+      const gh = await deps.github(job.githubInstallationId, job.owner, job.repo);
+      const result = await reconcileGate(gh, job.prNumber, deps.trusted, deps.ourAppId);
+      if (!result.converged) throw new Error(`reconcile of PR #${job.prNumber} did not converge after ${result.published} publishes`);
     },
   };
 }
-
-type Outcome = { status: number; body: Record<string, unknown> };
 
 /** The fields of GitHub's payloads we read; everything else is ignored. */
 interface WebhookPayload {
@@ -72,65 +57,33 @@ interface WebhookPayload {
   check_run?: { name: string; head_sha: string; app?: { id: number } | null; pull_requests?: { number: number }[] };
 }
 
-async function process(deps: WebhookDeps, eventName: string | null, payload: WebhookPayload): Promise<Outcome> {
-  const installationId: number | undefined = payload.installation?.id;
+/** The PRs this event may affect, or the reason it is ignored. */
+async function affectedPrs(deps: WebhookDeps, eventName: string | null, payload: WebhookPayload): Promise<{ prs: PrRef[] } | { ignored: string }> {
+  const installationId = payload.installation?.id;
   const repository = payload.repository;
-  if (!installationId || !repository) return { status: 200, body: { ok: true, ignored: "no installation or repository" } };
+  if (!installationId || !repository) return { ignored: "no installation or repository" };
   const owner = repository.owner.login;
   const repo = repository.name;
+  const ref = (prNumber: number): PrRef => ({ githubInstallationId: installationId, owner, repo, prNumber });
 
-  let prNumbers: number[] = [];
-  let gh: RepoGitHub | null = null;
   if (eventName === "pull_request") {
-    if (!payload.action || !PULL_ACTIONS.includes(payload.action)) return { status: 200, body: { ok: true, ignored: payload.action ?? "no action" } };
-    if (!payload.pull_request) return { status: 200, body: { ok: true, ignored: "no pull_request" } };
-    prNumbers = [payload.pull_request.number];
-  } else if (eventName === "check_run") {
+    if (!payload.action || !PULL_ACTIONS.includes(payload.action)) return { ignored: payload.action ?? "no action" };
+    if (!payload.pull_request) return { ignored: "no pull_request" };
+    return { prs: [ref(payload.pull_request.number)] };
+  }
+  if (eventName === "check_run") {
     const run = payload.check_run;
-    if (!run) return { status: 200, body: { ok: true, ignored: "no check_run" } };
+    if (!run) return { ignored: "no check_run" };
     // On "rerequested", GitHub usually still lists the previous run as completed until
     // the new run's "created" event arrives; we reconcile on all three, "created" flips it.
     if (!payload.action || !CHECK_ACTIONS.includes(payload.action) || !isTrusted({ name: run.name, producerAppId: run.app?.id ?? null }, deps.trusted)) {
-      return { status: 200, body: { ok: true, ignored: "not a trusted check event" } };
+      return { ignored: "not a trusted check event" };
     }
-    prNumbers = (run.pull_requests ?? []).map((p) => p.number);
-    if (prNumbers.length === 0) {
-      gh = await deps.github(installationId, owner, repo);
-      prNumbers = await gh.openPullsForCommit(run.head_sha);
-    }
-  } else {
-    return { status: 200, body: { ok: true, ignored: eventName } };
+    let numbers = (run.pull_requests ?? []).map((p) => p.number);
+    if (numbers.length === 0) numbers = await (await deps.github(installationId, owner, repo)).openPullsForCommit(run.head_sha);
+    return { prs: numbers.map(ref) };
   }
-
-  gh ??= await deps.github(installationId, owner, repo);
-  let currentPr = 0;
-  // Each due row is checked and sent through its own installation and repo, not this request's.
-  const sender = outboxSender(deps);
-  const gate: GateGitHub = {
-    getPull: (n) => gh!.getPull(n),
-    listCheckRuns: (sha) => gh!.listCheckRuns(sha),
-    async publish(sha: string, verdict: SpikeVerdict) {
-      const id = await deps.store.enqueuePublish({
-        githubInstallationId: installationId,
-        owner,
-        repo,
-        prNumber: currentPr,
-        headSha: sha,
-        verdict: verdict.kind,
-        title: TITLES[verdict.kind],
-        summary: verdict.summary,
-      });
-      const drained = await drainOutbox(deps.store, sender, { now: deps.now });
-      return drained.sent.includes(id) || drained.superseded.includes(id);
-    },
-  };
-
-  const results = [];
-  for (const prNumber of prNumbers) {
-    currentPr = prNumber;
-    results.push(await reconcileGate(gate, prNumber, deps.trusted, deps.ourAppId));
-  }
-  return { status: 200, body: { ok: true, prs: prNumbers.length, results } };
+  return { ignored: eventName ?? "no event" };
 }
 
 export async function handleWebhook(request: Request, deps: WebhookDeps): Promise<Response> {
@@ -150,21 +103,50 @@ export async function handleWebhook(request: Request, deps: WebhookDeps): Promis
     return Response.json({ error: "body must be JSON (set the webhook content type to application/json)" }, { status: 400 });
   }
 
-  const claim = await deps.store.claimDelivery(delivery, eventName ?? "unknown");
+  let claim;
+  try {
+    claim = await deps.store.claimDelivery(delivery, eventName ?? "unknown");
+  } catch (e) {
+    log({ delivery, eventName, stage: "claim", error: e instanceof Error ? e.message : String(e) });
+    return Response.json({ error: "ledger unavailable; GitHub can redeliver this delivery" }, { status: 500 });
+  }
   if (claim.kind === "duplicate") {
     log({ delivery, eventName, duplicate: true });
     return Response.json({ ok: true, duplicate: true });
   }
 
+  let body: Record<string, unknown>;
   try {
-    const outcome = await process(deps, eventName, payload);
-    await deps.store.finishDelivery(delivery, { ok: true });
-    log({ delivery, eventName, action: payload.action, attempts: claim.attempts, ...outcome.body });
-    return Response.json(outcome.body, { status: outcome.status });
+    const affected = await affectedPrs(deps, eventName, payload);
+    if ("ignored" in affected) {
+      body = { ok: true, ignored: affected.ignored };
+    } else {
+      const ids: number[] = [];
+      for (const pr of affected.prs) ids.push(await deps.store.enqueueReconcile(pr));
+      const run = await runReconcileJobs(deps.store, jobRunner(deps), { ids, limit: ids.length, now: deps.now });
+      const unfinished = ids.filter((id) => !run.done.includes(id));
+      if (unfinished.length > 0) {
+        throw new Error(`reconcile jobs ${unfinished.join(", ")} not done (retried ${run.retried.length}, dead ${run.dead.length}, skipped ${run.skipped.length})`);
+      }
+      body = { ok: true, prs: affected.prs.length, jobs: ids };
+    }
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);
-    await deps.store.finishDelivery(delivery, { ok: false, error });
+    try {
+      await deps.store.finishDelivery(delivery, { ok: false, error });
+    } catch (e2) {
+      log({ delivery, eventName, stage: "finish-failed", error, finishError: e2 instanceof Error ? e2.message : String(e2) });
+    }
     log({ delivery, eventName, attempts: claim.attempts, error });
     return Response.json({ error: "processing failed; GitHub can redeliver this delivery" }, { status: 500 });
   }
+
+  try {
+    await deps.store.finishDelivery(delivery, { ok: true });
+  } catch (e) {
+    // The work is done; the delivery stays "received", so a redelivery just reconciles again.
+    log({ delivery, eventName, stage: "finish-ok", error: e instanceof Error ? e.message : String(e) });
+  }
+  log({ delivery, eventName, action: payload.action, attempts: claim.attempts, ...body });
+  return Response.json(body);
 }
