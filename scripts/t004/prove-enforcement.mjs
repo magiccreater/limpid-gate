@@ -72,6 +72,7 @@ function putFile(content, message, sha) {
 
 let pr = null;
 let createdBase = false;
+let createdHead = false;
 try {
   const ruleset = (api("GET", `repos/${DEMO}/rulesets`).json ?? []).find((r) => r.name === "Limpid Gate required");
   if (!ruleset) throw new Error("No 'Limpid Gate required' ruleset: run scripts/t004/apply-ruleset.mjs first.");
@@ -84,6 +85,7 @@ try {
   if (!rulesRequireGate(rules, appId)) throw new Error(`${baseBranch} is not protected by ${GATE} pinned to App ${appId}: re-run apply-ruleset.mjs.`);
   step("disposable base protected", { base: baseBranch });
   must("POST", `repos/${DEMO}/git/refs`, { ref: `refs/heads/${branch}`, sha: base });
+  createdHead = true;
   const v1 = putFile(`# T-004 proof\n\nv1 at ${new Date().toISOString()}\n`, "T-004 proof: v1");
   pr = must("POST", `repos/${DEMO}/pulls`, {
     title: `T-004 enforcement proof ${stamp}`,
@@ -133,14 +135,30 @@ try {
   process.exitCode = 1;
 } finally {
   if (!keep) {
-    if (pr) api("PATCH", `repos/${DEMO}/pulls/${pr.number}`, { state: "closed" });
-    api("DELETE", `repos/${DEMO}/git/refs/heads/${branch}`);
-    if (createdBase) api("DELETE", `repos/${DEMO}/git/refs/heads/${baseBranch}`);
-    step("cleaned up", { closedPr: pr?.number ?? null, deletedBranches: createdBase ? [branch, baseBranch] : [branch] });
+    // Report every cleanup failure (Codex review, PR #6): a left-open PR or branch must not pass silently.
+    const actions = [
+      ...(pr ? [["close PR", "PATCH", `repos/${DEMO}/pulls/${pr.number}`, { state: "closed" }]] : []),
+      ...(createdHead ? [["delete head branch", "DELETE", `repos/${DEMO}/git/refs/heads/${branch}`]] : []),
+      ...(createdBase ? [["delete base branch", "DELETE", `repos/${DEMO}/git/refs/heads/${baseBranch}`]] : []),
+    ];
+    const failures = [];
+    for (const [label, method, path, body] of actions) {
+      const r = api(method, path, body);
+      if (!r.ok) failures.push({ action: label, path, httpStatus: r.status, githubSays: r.error });
+    }
+    record.cleanup = { ok: failures.length === 0, actions: actions.map(([label]) => label), failures };
+    if (failures.length) {
+      step("cleanup FAILED", { failures });
+      console.error(`Cleanup failed for: ${failures.map((f) => f.action).join(", ")}. Close or delete them by hand on ${DEMO}.`);
+      process.exitCode = 1;
+    } else {
+      step("cleaned up", { closedPr: pr?.number ?? null, deletedBranches: [createdHead && branch, createdBase && baseBranch].filter(Boolean) });
+    }
   }
   record.finishedAt = new Date().toISOString();
   mkdirSync("docs/proofs", { recursive: true });
   const out = `docs/proofs/t004-${stamp}.json`;
   writeFileSync(out, JSON.stringify(record, null, 2) + "\n");
-  console.log(`${record.result.toUpperCase()}. Record: ${out}`);
+  const cleanupNote = record.cleanup && !record.cleanup.ok ? " (cleanup FAILED, see record)" : "";
+  console.log(`${record.result.toUpperCase()}${cleanupNote}. Record: ${out}`);
 }
