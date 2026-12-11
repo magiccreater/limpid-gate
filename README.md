@@ -2,36 +2,127 @@
 
 **Fresh, independent proof before AI-written code merges.**
 
+Your coding agent opened 30 pull requests overnight. Who checked them, and did that check still apply after the last push?
+
 Limpid Gate is a GitHub App that blocks AI-written pull requests until there is proof for the *exact* code being merged:
 
-- your CI results for that commit,
+- your CI results for that commit, from producers you pin,
 - a deterministic security scan,
 - reviews from **two different model families** on Amazon Bedrock, neither of them the family that wrote the code.
 
 Any new push or policy change makes the old proof **stale**. Every merge leaves an append-only record of what approved which commit, and on what evidence.
 
-> Status: early build for the AWS **Amplify Your Ideas** competition (`#workplace-efficiency`).
+> Built for the AWS **Amplify Your Ideas** competition · category `#workplace-efficiency`
 > Live preview: https://preview-mqfx--limpid-gate.amplify.app
 
-## Stack
+## What works today
 
-- Next.js 16 on **AWS Amplify Gen 3** (managed Postgres, sign-in)
-- **Amazon Bedrock** for the model reviewers
-- AWS Lambda for background review jobs
+| Piece | Status |
+|---|---|
+| GitHub App webhook with HMAC signature check (fails closed) | Working |
+| `limpid/gate` check run decided from trusted CI checks, pinned by producer app id and head commit | Working |
+| GitHub refuses the merge while `limpid/gate` is pending | Proven on [limpid-gate-demo](https://github.com/magiccreater/limpid-gate-demo): merge refused with HTTP 405, gate pending 3.9 s and 4.8 s after a push ([records](docs/proofs/)) |
+| Deterministic diff scanner (secrets, prompt-injection markers, risky patterns) | Working, unit-tested |
+| Bedrock model-family registry (cross-region prefixes count as one family) | Working, unit-tested |
+| Evidence ledger in Postgres, webhook dedupe | In progress |
+| Bedrock reviewers, family quorum, dashboard, sign-off | Planned |
 
-## Develop
+## How it works
+
+```mermaid
+flowchart LR
+    Push["Agent pushes to a PR"] --> GH["GitHub"]
+    GH -->|"pull_request, check_run webhooks"| Hook["Next.js route on Amplify<br/>verify HMAC"]
+    Hook --> Gate["Reconcile: read the PR head and<br/>every check run on it now"]
+    Gate -->|"limpid/gate: pending / pass / fail"| GH
+    Gate -.planned.-> Ledger[("Postgres evidence ledger")]
+    Gate -.planned.-> Bedrock["Bedrock reviewers<br/>two non-author families"]
+```
+
+The gate never trusts the webhook payload. Every event triggers the same reconcile step: read the PR's current head, read every check run on that commit, decide, and publish only if our newest `limpid/gate` run disagrees. Duplicate or out-of-order deliveries therefore can't leave an old green verdict in place. Forks and commits with too many check runs to read fail closed (pending).
+
+## Run it yourself
+
+### 1. Prerequisites
+
+- Node.js 22 and npm
+- A GitHub account where you can register a GitHub App
+- For deploys: an AWS account with AWS Amplify (free tier)
+
+### 2. Install and check
 
 ```bash
 npm ci
-npm run dev        # http://localhost:3000
+npm run lint
+npm run typecheck
+npm test
 npm run build
 ```
 
-Deploy (maintainers): `aws amplifygen3 deploy` deploys to the `preview` environment.
+CI runs the same commands on every pull request (`.github/workflows/ci.yml`).
+
+### 3. Register a GitHub App
+
+`node scripts/t004/register-app.mjs` registers a private App through GitHub's manifest flow, with least-privilege permissions:
+
+- Checks: read and write
+- Pull requests, contents, metadata: read
+- Webhook events: `pull_request`, `check_run`
+
+It saves the App's credentials to `.secrets/github-app.json` (mode 600, git-ignored). Never commit that file.
+
+### 4. Environment variables
+
+| Name | Purpose |
+|---|---|
+| `GITHUB_APP_ID` | The App's numeric id |
+| `GITHUB_APP_PRIVATE_KEY` | The App's private key (PEM; `\n` escapes are accepted) |
+| `GITHUB_WEBHOOK_SECRET` | Secret GitHub signs webhooks with. Empty means every webhook is rejected. |
+| `LIMPID_TRUSTED_CHECKS` | Comma-separated `appId:checkName` pairs whose results count as evidence, e.g. `15368:verify` for a GitHub Actions job named `verify` |
+
+For local development put them in `.env.local` (git-ignored). For Amplify, `scripts/t004/push-secrets.sh` stores them as secrets on the `preview` environment.
+
+### 5. Run locally
+
+```bash
+npm run dev        # http://localhost:3000
+```
+
+Point the App's webhook URL at `/api/github/webhook` (for local work, through a tunnel such as smee.io).
+
+### 6. Require the gate
+
+On the repository you protect, require the `limpid/gate` status check **from your Limpid App only**, and require branches to be up to date. `scripts/t004/apply-ruleset.mjs` sets this ruleset on the demo repo, with no bypass actors, so admins are blocked too.
+
+### 7. Deploy (maintainers)
+
+```bash
+aws amplifygen3 deploy          # deploys to the preview environment
+```
+
+## Repository layout
+
+| Path | What it holds |
+|---|---|
+| `src/app/api/github/webhook/` | Webhook route |
+| `src/lib/gate/` | Gate decision and reconcile logic |
+| `src/lib/github/` | GitHub App client and signature check |
+| `src/lib/scanner/` | Deterministic diff scanner |
+| `src/lib/models/` | Bedrock model-family registry |
+| `scripts/t004/` | App registration, ruleset and enforcement-proof scripts |
+| `docs/proofs/` | Enforcement proof records and AWS Agent Toolkit proof |
+| `docs/hackathon/` | Competition submission checklist |
+
+## Competition links
+
+- AWS Agent Toolkit proof: [`docs/proofs/agent-toolkit/`](docs/proofs/agent-toolkit/)
+- Demo repo: [magiccreater/limpid-gate-demo](https://github.com/magiccreater/limpid-gate-demo)
+- Demo video: coming with the submission
+- Builder Center article: coming with the submission
 
 ## Origins
 
-This project grew out of lessons from my earlier open-source local tool, [god-of-code-kit](https://github.com/magiccreater/god-of-code-kit). Limpid Gate is a new web application, built from scratch during the competition.
+This project grew out of lessons from my earlier open-source local tool, [god-of-code-kit](https://github.com/magiccreater/god-of-code-kit). Limpid Gate is a new web application, built from scratch during the competition. The kit is used only as local developer tooling, and its files are kept out of this repository.
 
 ## License
 
