@@ -45,7 +45,7 @@ Limpid Gate is a new, standalone GitHub App and AWS Amplify Gen 3 web applicatio
 - **Ship the live Amplify URL on Day 1–2:** Retiring deployment risk early kept the whole team focused on real end-to-end behavior instead of last-minute hosting surprises.
 - **Keep pure logic isolated and unit-tested:** Making the diff scanner and model-family registry pure functions (no I/O, no network, no clock) made adversarial testing fast and deterministic.
 - **Cut scope ruthlessly for v1:** Deferring custom task boards, PM importers, public arbitrary-PR scanning, and cloud code runners kept the core gate sharp and auditable. *(TODO: measure and record actual GitHub App install time.)*
-- **Early live enforcement timing (T-004):** Measured **3.9 s** and **4.8 s** (polled every 0.5 s, so ±0.5 s) from push to `limpid/gate` moving to `pending` on `magiccreater/limpid-gate-demo` (GitHub refused merge with HTTP 405). *(TODO: p95 over several runs, re-measured with the ledger in T-007.)*
+- **Early live enforcement timing (T-004):** In two early smoke runs on `magiccreater/limpid-gate-demo`, the script first observed `limpid/gate` pending **3.9 s** and **4.8 s** after GitHub acknowledged the update, and GitHub refused the merge with HTTP 405 in both (`docs/proofs/t004-*.json`). Two observations, not a latency guarantee: the script sleeps 500 ms between polls, and each poll's own API time adds to that. T-004 did not measure ledger or sign-off invalidation. *(TODO: measure that separately in T-007, over several runs.)*
 - [ ] TODO: Add final lessons from production load/cold-start checks and friend/beta repo install test.
 
 ## (e) Cost of Running the App
