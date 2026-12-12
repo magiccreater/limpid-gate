@@ -26,6 +26,8 @@ export interface RunResult {
   done: number[];
   retried: number[];
   dead: number[];
+  /** Ran fine, but an event arrived during the run: pending and due again now. */
+  rerun: number[];
   /** Leased jobs whose outcome couldn't be recorded (lease lost) or that weren't reached in budget. */
   skipped: number[];
 }
@@ -44,7 +46,7 @@ export async function runReconcileJobs(
   const start = now();
   const deadline = start.getTime() + Math.min(options.budgetMs ?? DEFAULT_BUDGET_MS, LEASE_MS / 2);
   const jobs = await store.takeDue(start, new Date(start.getTime() + LEASE_MS), options.limit ?? 10, options.ids);
-  const result: RunResult = { done: [], retried: [], dead: [], skipped: [] };
+  const result: RunResult = { done: [], retried: [], dead: [], rerun: [], skipped: [] };
 
   for (const job of jobs) {
     if (now().getTime() >= deadline) {
@@ -62,9 +64,10 @@ export async function runReconcileJobs(
       outcome = attempts >= MAX_ATTEMPTS ? { dead: error } : { retryAt: new Date(now().getTime() + backoffMs(attempts)), error };
     }
     const recorded = await store.finishJob(job, attempts, outcome);
-    if (!recorded) result.skipped.push(job.id);
-    else if (outcome === "done") result.done.push(job.id);
-    else if ("dead" in outcome) result.dead.push(job.id);
+    if (recorded === "lost") result.skipped.push(job.id);
+    else if (recorded === "done") result.done.push(job.id);
+    else if (recorded === "rerun") result.rerun.push(job.id);
+    else if (recorded === "dead") result.dead.push(job.id);
     else result.retried.push(job.id);
   }
   return result;

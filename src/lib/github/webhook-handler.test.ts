@@ -260,18 +260,71 @@ describe("handleWebhook (T-006)", () => {
     expect(gh.gate()?.conclusion).toBe("success");
   });
 
-  it("enqueueing during a held lease resets it: the new run leases the job, the old holder can't record", async () => {
-    const { store } = setup();
+  it("test_ac_009: an event during a live lease never lets a second worker in; the PR is reconciled again after (Codex P1)", async () => {
+    const { store, gh, deps } = setup();
+    gh.addCi(A, "success");
     const pr = { githubInstallationId: INSTALL, owner: "acme", repo: "demo", prNumber: 1 };
     const id = await store.enqueueReconcile(pr);
-    const t0 = new Date();
-    const [held] = await store.takeDue(t0, new Date(t0.getTime() + LEASE_MS), 10, [id]);
+
+    // Worker A is inside reconcile: it read GitHub (CI still pending), and is held there.
+    gh.runs = [];
+    gh.addCi(A, null, "in_progress");
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let entered!: () => void;
+    const inside = new Promise<void>((r) => (entered = r));
+    const real = jobRunner(deps);
+    const workerA = runReconcileJobs(store, { run: async (job) => { await real.run(job); entered(); await held; } });
+    await inside;
+
+    // CI completes and its delivery enqueues the same PR while A holds the lease.
+    gh.runs = gh.runs.filter((r) => r.name !== "verify");
+    gh.addCi(A, "success");
+    expect(await store.enqueueReconcile(pr)).toBe(id);
+
+    // Worker B can't claim the live job, now or through the drain.
     expect(await store.takeDue(new Date(), new Date(Date.now() + LEASE_MS), 10, [id])).toEqual([]);
-    expect(await store.enqueueReconcile(pr)).toBe(id); // a new event for the same PR
-    const [fresh] = await store.takeDue(new Date(), new Date(Date.now() + 2 * LEASE_MS), 10, [id]);
-    expect(fresh?.id).toBe(id);
-    expect(await store.finishJob(held, 1, "done")).toBe(false);
-    expect(await store.finishJob(fresh, 1, "done")).toBe(true);
+    const b = await runReconcileJobs(store, jobRunner(deps));
+    expect(b).toEqual({ done: [], retried: [], dead: [], rerun: [], skipped: [] });
+
+    // A finishes: its run may predate the event, so the job isn't done; it's due again.
+    release();
+    expect((await workerA).rerun).toEqual([id]);
+    expect(store.jobs[0]).toMatchObject({ status: "pending", leaseToken: null });
+    expect(await store.jobStatus(id)).toBe("pending");
+
+    // The next run covers the event and publishes the current verdict.
+    expect((await runReconcileJobs(store, jobRunner(deps))).done).toEqual([id]);
+    expect(gh.gate()?.conclusion).toBe("success");
+  });
+
+  it("a delivery whose job another worker holds counts only after a run that started after it", async () => {
+    const { store, gh, deps, logs } = setup();
+    gh.addCi(A, "success");
+    const pr = { githubInstallationId: INSTALL, owner: "acme", repo: "demo", prNumber: 1 };
+    await store.enqueueReconcile(pr);
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let entered!: () => void;
+    const inside = new Promise<void>((r) => (entered = r));
+    const workerA = runReconcileJobs(store, { run: async () => { entered(); await held; } });
+    await inside;
+
+    const runs: number[] = [];
+    const getPull = gh.getPull.bind(gh);
+    gh.getPull = async () => {
+      runs.push(Date.now());
+      return getPull();
+    };
+    const response = handleWebhook(delivery("held-1", "check_run", ciCompleted(A)), deps);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(runs).toEqual([]); // the webhook waits; it doesn't run the job beside A
+    release();
+    await workerA;
+    expect((await response).status).toBe(200);
+    expect(runs.length).toBeGreaterThan(0); // after A, the delivery's own pass ran the job again
+    expect(store.jobs[0].status).toBe("done");
+    expect(logs.some((l) => Array.isArray(l.coveredByConcurrentRun))).toBe(false);
   });
 
   it("the webhook budget counts from the request's arrival", async () => {
@@ -338,8 +391,8 @@ describe("runReconcileJobs (T-006)", () => {
     const t1 = new Date(t0.getTime() + LEASE_MS); // the first lease ran out
     const [second] = await store.takeDue(t1, new Date(t1.getTime() + LEASE_MS), 10);
     expect(second.id).toBe(first.id);
-    expect(await store.finishJob(first, 1, { retryAt: new Date(0), error: "late" })).toBe(false);
-    expect(await store.finishJob(second, 1, "done")).toBe(true);
+    expect(await store.finishJob(first, 1, { retryAt: new Date(0), error: "late" })).toBe("lost");
+    expect(await store.finishJob(second, 1, "done")).toBe("done");
     expect(store.jobs[0]).toMatchObject({ status: "done", attempts: 1 });
   });
 

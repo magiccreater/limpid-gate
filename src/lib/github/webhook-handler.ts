@@ -8,7 +8,9 @@
  *    processed again.
  * 3. Queue one reconcile job per affected PR, then run just those jobs. A job
  *    reads GitHub's current state and publishes if it disagrees, so a delayed
- *    or repeated run can never replay an old verdict.
+ *    or repeated run can never replay an old verdict. A job another delivery
+ *    is running is left to that runner; because our enqueue marked it to run
+ *    again, it only reaches "done" after a run that started after our event.
  * 4. All jobs done: the delivery is processed (200). Otherwise it is failed
  *    (500), so GitHub's redelivery can repair it, and the queued job is retried
  *    with backoff by the drain endpoint as well.
@@ -86,20 +88,39 @@ async function affectedPrs(deps: WebhookDeps, eventName: string | null, payload:
   return { ignored: eventName ?? "no event" };
 }
 
+/** Most passes over a delivery's jobs; the deadline normally ends the loop first. */
+const MAX_PASSES = 20;
+
 /**
- * Waits, until the deadline, for jobs another runner is holding. A job can only
- * finish "done" under a lease taken after our enqueue (enqueueing resets any
- * older lease), so "done" means a run that started after our event covered it.
+ * Runs the delivery's jobs until each is done, failed or the deadline passes.
+ * A job another runner holds is polled; once that run finishes, the job is
+ * either done (that run started after our enqueue) or due again (it was marked
+ * to rerun), and the next pass runs it here.
  */
-async function waitForJobs(store: LedgerStore, ids: number[], deadline: number, now: () => Date): Promise<number[]> {
-  let open = ids;
-  while (open.length > 0) {
-    const statuses = await Promise.all(open.map((id) => store.jobStatus(id)));
-    open = open.filter((_, i) => statuses[i] !== "done");
-    if (open.length === 0 || now().getTime() >= deadline) break;
-    await new Promise((r) => setTimeout(r, 200));
+async function settleJobs(deps: WebhookDeps, ids: number[], deadline: number, now: () => Date) {
+  const open = new Set(ids);
+  const failed = { retried: [] as number[], dead: [] as number[] };
+  const covered: number[] = [];
+  for (let pass = 0; pass < MAX_PASSES && open.size > 0; pass++) {
+    const budgetMs = deadline - now().getTime();
+    if (budgetMs <= 0) break;
+    const run = await runReconcileJobs(deps.store, jobRunner(deps), { ids: [...open], limit: open.size, now, budgetMs });
+    for (const id of [...run.done, ...run.retried, ...run.dead]) open.delete(id);
+    failed.retried.push(...run.retried);
+    failed.dead.push(...run.dead);
+    const ranHere = new Set([...run.done, ...run.retried, ...run.dead, ...run.rerun]);
+    const elsewhere = [...open].filter((id) => !ranHere.has(id));
+    const statuses = await Promise.all(elsewhere.map((id) => deps.store.jobStatus(id)));
+    elsewhere.forEach((id, i) => {
+      if (statuses[i] === "done") covered.push(id);
+      else if (statuses[i] === "dead") failed.dead.push(id);
+      else return;
+      open.delete(id);
+    });
+    // Nothing ran here this pass: another runner holds the rest, so wait a little.
+    if (open.size > 0 && run.rerun.length === 0 && now().getTime() < deadline) await new Promise((r) => setTimeout(r, 200));
   }
-  return open;
+  return { open: [...open], covered, ...failed };
 }
 
 export async function handleWebhook(request: Request, deps: WebhookDeps): Promise<Response> {
@@ -141,20 +162,12 @@ export async function handleWebhook(request: Request, deps: WebhookDeps): Promis
     } else {
       const ids: number[] = [];
       for (const pr of affected.prs) ids.push(await deps.store.enqueueReconcile(pr));
-      const run = await runReconcileJobs(deps.store, jobRunner(deps), {
-        ids,
-        limit: ids.length,
-        now,
-        budgetMs: Math.max(0, deadline - now().getTime()),
-      });
-      // A job another delivery is running right now (a burst on one push) counts once that run is done.
-      const notOurs = ids.filter((id) => !run.done.includes(id) && !run.retried.includes(id) && !run.dead.includes(id));
-      const waiting = notOurs.length ? await waitForJobs(deps.store, notOurs, deadline, now) : [];
-      const covered = notOurs.filter((id) => !waiting.includes(id));
-      if (covered.length) log({ delivery, eventName, coveredByConcurrentRun: covered });
-      const unfinished = ids.filter((id) => run.retried.includes(id) || run.dead.includes(id) || waiting.includes(id));
+      const settled = await settleJobs(deps, ids, deadline, now);
+      // A job another delivery was running (a burst on one push) counts once a run after our event is done.
+      if (settled.covered.length) log({ delivery, eventName, coveredByConcurrentRun: settled.covered });
+      const unfinished = [...settled.retried, ...settled.dead, ...settled.open];
       if (unfinished.length > 0) {
-        throw new Error(`reconcile jobs ${unfinished.join(", ")} not done (retried ${run.retried.length}, dead ${run.dead.length}, skipped ${run.skipped.length})`);
+        throw new Error(`reconcile jobs ${unfinished.join(", ")} not done (retried ${settled.retried.length}, dead ${settled.dead.length}, open ${settled.open.length})`);
       }
       body = { ok: true, prs: affected.prs.length, jobs: ids };
     }

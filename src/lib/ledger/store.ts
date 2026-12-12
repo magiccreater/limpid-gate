@@ -3,9 +3,13 @@
  *
  * A reconcile job says only "reconcile this PR". Running it reads GitHub's
  * current state and decides then, so no stored verdict can go stale, and
- * running a job twice is harmless. `MemoryLedgerStore` is for unit tests;
+ * running a job twice is harmless. Two runs at once are not: a lease (held by
+ * a token) keeps a job with one runner, and enqueueing never ends a lease. An
+ * event that arrives during a run marks the job to run again, so "done" always
+ * means a run that started after every event for that PR. `MemoryLedgerStore` is for unit tests;
  * `PostgresLedgerStore` runs over a `service_role` Data API client.
  */
+import { randomUUID } from "node:crypto";
 import type { createClient } from "@aws-amplifygen3/backend-client-js";
 
 export type DeliveryClaim =
@@ -25,25 +29,33 @@ export interface PrRef {
 export interface ReconcileJob extends PrRef {
   id: number;
   attempts: number;
-  /** The lease this caller holds: finishJob succeeds only while it still matches. */
-  leaseUntil: Date;
+  /** The lease this caller holds: finishJob records only while it still matches. */
+  leaseToken: string;
 }
 
 export type JobOutcome = "done" | { retryAt: Date; error: string } | { dead: string };
+/**
+ * lost: another runner holds the job now, nothing recorded. rerun: the run
+ * succeeded but an event arrived during it, so the job is pending and due now.
+ */
+export type FinishResult = "done" | "rerun" | "retry" | "dead" | "lost";
 
 export interface LedgerStore {
   claimDelivery(deliveryId: string, event: string): Promise<DeliveryClaim>;
   /** Never downgrades a processed delivery to failed. */
   finishDelivery(deliveryId: string, result: { ok: true } | { ok: false; error: string }): Promise<void>;
-  /** Reuses the PR's pending job (made due now) or creates one. */
+  /**
+   * Reuses the PR's pending job or creates one. A job waiting on backoff is made
+   * due now; a leased job keeps its lease and is marked to run again.
+   */
   enqueueReconcile(pr: PrRef): Promise<number>;
   /**
-   * Pending jobs that are due (only `ids`, when given), each leased until
-   * `leaseUntil` by compare-and-set, so a parallel run skips them.
+   * Leases pending jobs that are due and not leased (or whose lease has
+   * expired), only `ids` when given. A parallel run skips them.
    */
   takeDue(now: Date, leaseUntil: Date, limit: number, ids?: number[]): Promise<ReconcileJob[]>;
-  /** Records the outcome only if the caller still holds the lease; returns whether it did. */
-  finishJob(job: ReconcileJob, attempts: number, outcome: JobOutcome): Promise<boolean>;
+  /** Records the outcome only if the caller still holds the lease. */
+  finishJob(job: ReconcileJob, attempts: number, outcome: JobOutcome): Promise<FinishResult>;
   /** The job's status now, or null if there's no such job. */
   jobStatus(id: number): Promise<"pending" | "done" | "dead" | null>;
 }
@@ -64,6 +76,9 @@ interface MemJob extends PrRef {
   status: "pending" | "done" | "dead";
   attempts: number;
   nextAttemptAt: Date;
+  leaseUntil: Date | null;
+  leaseToken: string | null;
+  rerun: boolean;
   lastError: string | null;
 }
 
@@ -103,43 +118,62 @@ export class MemoryLedgerStore implements LedgerStore {
     const existing = this.jobs.find(same);
     if (existing) {
       if (existing.nextAttemptAt > new Date()) existing.nextAttemptAt = new Date();
+      if (existing.leaseToken) existing.rerun = true;
       return existing.id;
     }
     const id = this.nextId++;
-    this.jobs.push({ ...pr, id, status: "pending", attempts: 0, nextAttemptAt: new Date(0), lastError: null });
+    this.jobs.push({ ...pr, id, status: "pending", attempts: 0, nextAttemptAt: new Date(0), leaseUntil: null, leaseToken: null, rerun: false, lastError: null });
     return id;
   }
 
   async takeDue(now: Date, leaseUntil: Date, limit: number, ids?: number[]) {
     const due = this.jobs
-      .filter((j) => j.status === "pending" && j.nextAttemptAt <= now && (!ids || ids.includes(j.id)))
+      .filter((j) => j.status === "pending" && j.nextAttemptAt <= now && (!j.leaseUntil || j.leaseUntil <= now) && (!ids || ids.includes(j.id)))
       .sort((a, b) => a.id - b.id)
       .slice(0, limit);
-    for (const j of due) j.nextAttemptAt = leaseUntil;
-    return due.map((j) => ({
-      id: j.id,
-      githubInstallationId: j.githubInstallationId,
-      owner: j.owner,
-      repo: j.repo,
-      prNumber: j.prNumber,
-      attempts: j.attempts,
-      leaseUntil,
-    }));
+    return due.map((j) => {
+      j.leaseUntil = leaseUntil;
+      j.leaseToken = randomUUID();
+      j.rerun = false;
+      return {
+        id: j.id,
+        githubInstallationId: j.githubInstallationId,
+        owner: j.owner,
+        repo: j.repo,
+        prNumber: j.prNumber,
+        attempts: j.attempts,
+        leaseToken: j.leaseToken,
+      };
+    });
   }
 
-  async finishJob(job: ReconcileJob, attempts: number, outcome: JobOutcome) {
+  async finishJob(job: ReconcileJob, attempts: number, outcome: JobOutcome): Promise<FinishResult> {
     const j = this.jobs.find((x) => x.id === job.id);
-    if (!j || j.status !== "pending" || j.nextAttemptAt.getTime() !== job.leaseUntil.getTime()) return false;
+    if (!j || j.status !== "pending" || j.leaseToken !== job.leaseToken) return "lost";
+    j.leaseUntil = null;
+    j.leaseToken = null;
+    if (outcome === "done" && j.rerun) {
+      j.rerun = false;
+      j.attempts = 0;
+      j.nextAttemptAt = new Date();
+      j.lastError = null;
+      return "rerun";
+    }
     j.attempts = attempts;
-    if (outcome === "done") j.status = "done";
-    else if ("dead" in outcome) {
+    if (outcome === "done") {
+      j.status = "done";
+      j.lastError = null;
+      return "done";
+    }
+    if ("dead" in outcome) {
       j.status = "dead";
       j.lastError = clip(outcome.dead);
-    } else {
-      j.nextAttemptAt = outcome.retryAt;
-      j.lastError = clip(outcome.error);
+      return "dead";
     }
-    return true;
+    j.rerun = false;
+    j.nextAttemptAt = outcome.retryAt;
+    j.lastError = clip(outcome.error);
+    return "retry";
   }
 
   async jobStatus(id: number) {
@@ -194,57 +228,39 @@ export class PostgresLedgerStore implements LedgerStore {
   }
 
   async takeDue(now: Date, leaseUntil: Date, limit: number, ids?: number[]) {
-    let query = this.db
-      .from("reconcile_jobs")
-      .select("id, github_installation_id, owner, repo, pr_number, attempts, next_attempt_at")
-      .eq("status", "pending")
-      .lte("next_attempt_at", now.toISOString());
-    if (ids) query = query.in("id", ids);
-    const { data, error } = await query.order("id").limit(limit);
-    check(error, "list due jobs");
-    const leased: ReconcileJob[] = [];
-    for (const r of (data ?? []) as Record<string, unknown>[]) {
-      // Compare-and-set on next_attempt_at: only one runner wins each job.
-      const won = await this.db
-        .from("reconcile_jobs")
-        .update({ next_attempt_at: leaseUntil.toISOString() })
-        .eq("id", r.id as number)
-        .eq("status", "pending")
-        .eq("next_attempt_at", r.next_attempt_at as string)
-        .select("id");
-      check(won.error, "lease job");
-      if ((won.data ?? []).length !== 1) continue;
-      leased.push({
-        id: r.id as number,
+    // One statement (limpid_take_jobs, FOR UPDATE SKIP LOCKED): only one runner wins each job.
+    const { data, error } = await this.db.rpc("limpid_take_jobs", {
+      p_now: now.toISOString(),
+      p_lease_until: leaseUntil.toISOString(),
+      p_limit: limit,
+      p_ids: ids ?? null,
+    });
+    check(error, "take jobs");
+    return ((data ?? []) as Record<string, unknown>[])
+      .map((r) => ({
+        id: Number(r.id),
         githubInstallationId: Number(r.github_installation_id),
         owner: r.owner as string,
         repo: r.repo as string,
-        prNumber: r.pr_number as number,
-        attempts: r.attempts as number,
-        leaseUntil,
-      });
-    }
-    return leased;
+        prNumber: Number(r.pr_number),
+        attempts: Number(r.attempts),
+        leaseToken: r.lease_token as string,
+      }))
+      .sort((a, b) => a.id - b.id);
   }
 
-  async finishJob(job: ReconcileJob, attempts: number, outcome: JobOutcome) {
-    const now = new Date().toISOString();
-    const patch =
-      outcome === "done"
-        ? { status: "done", attempts, finished_at: now, last_error: null }
-        : "dead" in outcome
-          ? { status: "dead", attempts, finished_at: now, last_error: clip(outcome.dead) }
-          : { attempts, next_attempt_at: outcome.retryAt.toISOString(), last_error: clip(outcome.error) };
-    // Only while this caller still holds the lease: an expired lease may belong to another runner now.
-    const { data, error } = await this.db
-      .from("reconcile_jobs")
-      .update(patch)
-      .eq("id", job.id)
-      .eq("status", "pending")
-      .eq("next_attempt_at", job.leaseUntil.toISOString())
-      .select("id");
+  async finishJob(job: ReconcileJob, attempts: number, outcome: JobOutcome): Promise<FinishResult> {
+    // Only while this caller still holds the lease (limpid_finish_job checks the token under a row lock).
+    const { data, error } = await this.db.rpc("limpid_finish_job", {
+      p_id: job.id,
+      p_token: job.leaseToken,
+      p_attempts: attempts,
+      p_outcome: outcome === "done" ? "done" : "dead" in outcome ? "dead" : "retry",
+      p_retry_at: outcome !== "done" && "retryAt" in outcome ? outcome.retryAt.toISOString() : null,
+      p_error: outcome === "done" ? null : clip("dead" in outcome ? outcome.dead : outcome.error),
+    });
     check(error, "finish job");
-    return (data ?? []).length === 1;
+    return data as FinishResult;
   }
 
   async jobStatus(id: number) {

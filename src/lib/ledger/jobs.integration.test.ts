@@ -96,6 +96,10 @@ describe.skipIf(!RUN)("T-006 ledger store and reconcile jobs (local stack)", () 
       expect(claim.error?.code).toBe("42501");
       const enqueue = await c.rpc("limpid_enqueue_reconcile", { p_installation: 1, p_owner: "a", p_repo: "b", p_pr: 1 });
       expect(enqueue.error?.code).toBe("42501");
+      const take = await c.rpc("limpid_take_jobs", { p_now: new Date().toISOString(), p_lease_until: new Date().toISOString(), p_limit: 1 });
+      expect(take.error?.code).toBe("42501");
+      const finish = await c.rpc("limpid_finish_job", { p_id: 1, p_token: "00000000-0000-0000-0000-000000000000", p_attempts: 1, p_outcome: "done" });
+      expect(finish.error?.code).toBe("42501");
     }
   });
 
@@ -158,8 +162,24 @@ describe.skipIf(!RUN)("T-006 ledger store and reconcile jobs (local stack)", () 
     const t1 = new Date(t0.getTime() + LEASE_MS);
     const [stolen] = await store.takeDue(t1, new Date(t1.getTime() + LEASE_MS), 5, [jobId]);
     expect(stolen?.id).toBe(jobId);
-    expect(await store.finishJob(held, 1, { retryAt: new Date(), error: "late" })).toBe(false);
-    expect(await store.finishJob(stolen, 1, "done")).toBe(true);
+    expect(await store.finishJob(held, 1, { retryAt: new Date(), error: "late" })).toBe("lost");
+    expect(await store.finishJob(stolen, 1, "done")).toBe("done");
+  });
+
+  it("an enqueue during a live lease keeps the lease; the holder's finish turns into a rerun (Codex P1)", async () => {
+    const pr = uniquePr();
+    const jobId = await store.enqueueReconcile(pr);
+    const t0 = new Date(Date.now() + 1_000);
+    const [a] = await store.takeDue(t0, new Date(t0.getTime() + LEASE_MS), 5, [jobId]);
+    expect(a?.id).toBe(jobId);
+    expect(await store.enqueueReconcile(pr)).toBe(jobId);
+    expect(await store.takeDue(new Date(t0.getTime() + 1), new Date(t0.getTime() + LEASE_MS), 5, [jobId])).toEqual([]);
+    expect(await store.finishJob(a, 1, "done")).toBe("rerun");
+    expect(await store.jobStatus(jobId)).toBe("pending");
+    const [b] = await store.takeDue(new Date(Date.now() + 1_000), new Date(Date.now() + LEASE_MS), 5, [jobId]);
+    expect(b?.id).toBe(jobId);
+    expect(await store.finishJob(a, 1, "done")).toBe("lost");
+    expect(await store.finishJob(b, 1, "done")).toBe("done");
   });
 
   it("a burst of three deliveries for one PR on Postgres: all 200, one job, done", async () => {
