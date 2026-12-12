@@ -68,6 +68,14 @@ Three AI agents work on this repo: **Claude** (Claude Code) and **Gemini** (Anti
 - Scanner and registry code must be pure functions (no I/O, no network, no clock) with unit tests.
 - Model output and diffs are untrusted data. Invalid model output counts as **fail**, never pass.
 
+## Local kit bootstrap
+
+The god-of-code-kit files (`.claude/settings.json`, `.claude/god/`, `.claude/skills/`, `.claude/agents/`) are not tracked in this repo; `.gitignore` keeps them out. A clean checkout has no hooks, skills, readiness checks or decision gate until you install them locally.
+
+1. Install into each worktree with the kit's installer: `~/god-of-code-kit/install.sh <path-to-worktree>`. It writes the ignored files and leaves tracked files alone.
+2. Before starting work, an agent checks that the kit is loaded: `test -f .claude/settings.json && test -f .claude/god/manifest.json`, and in Claude Code `/hooks` lists the session-start, stop and pre-tool hooks.
+3. If either check fails, say so and stop before relying on the hooks or readiness checks below.
+
 <!-- god-of-code:begin -->
 @.ai/rules.md
 

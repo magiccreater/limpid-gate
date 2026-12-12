@@ -48,3 +48,10 @@ amplify.local.json
 .claude/settings.local.json
 CLAUDE.local.md
 __pycache__/
+
+# god-of-code-kit dev tooling: installed locally by the kit's installer, kept out
+# of this repo so the competition submission contains only work built for it.
+/.claude/god/
+/.claude/skills/
+/.claude/agents/
+/.claude/settings.json
