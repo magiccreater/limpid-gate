@@ -61,9 +61,20 @@ npm run build
 
 CI runs the same commands on every pull request (`.github/workflows/ci.yml`).
 
-### 3. Register a GitHub App
+### 3. Get an HTTPS webhook URL
 
-`node scripts/t004/register-app.mjs` registers a private App through GitHub's manifest flow, with least-privilege permissions:
+GitHub needs a public HTTPS address that ends in `/api/github/webhook`.
+
+- **Deployed:** your Amplify app's URL, e.g. `https://<your-app>.amplify.app/api/github/webhook`.
+- **Local:** start the app with `npm run dev`, then open an HTTPS tunnel to port 3000 in a second terminal, for example `cloudflared tunnel --url http://localhost:3000` or `ngrok http 3000`. Your webhook URL is `https://<tunnel-host>/api/github/webhook`.
+
+### 4. Register a GitHub App
+
+```bash
+node scripts/t004/register-app.mjs --webhook-url https://<tunnel-or-app-host>/api/github/webhook
+```
+
+`--webhook-url` is required and must start with `https://`; without it the script prints its usage and exits. It serves a page at `http://127.0.0.1:3999`: open it, click **Continue to GitHub**, then **Create GitHub App**. It registers a private App with least-privilege permissions:
 
 - Checks: read and write
 - Pull requests, contents, metadata: read
@@ -71,24 +82,18 @@ CI runs the same commands on every pull request (`.github/workflows/ci.yml`).
 
 It saves the App's credentials to `.secrets/github-app.json` (mode 600, git-ignored). Never commit that file.
 
-### 4. Environment variables
+### 5. Environment variables
 
 | Name | Purpose |
 |---|---|
-| `GITHUB_APP_ID` | The App's numeric id |
-| `GITHUB_APP_PRIVATE_KEY` | The App's private key (PEM; `\n` escapes are accepted) |
-| `GITHUB_WEBHOOK_SECRET` | Secret GitHub signs webhooks with. Empty means every webhook is rejected. |
+| `GITHUB_APP_ID` | The App's numeric id (`id` in `.secrets/github-app.json`) |
+| `GITHUB_APP_PRIVATE_KEY` | The App's private key (`pem`; `\n` escapes are accepted) |
+| `GITHUB_WEBHOOK_SECRET` | Secret GitHub signs webhooks with (`webhook_secret`). Empty means every webhook is rejected. |
 | `LIMPID_TRUSTED_CHECKS` | Comma-separated `appId:checkName` pairs whose results count as evidence, e.g. `15368:verify` for a GitHub Actions job named `verify` |
 
-For local development put them in `.env.local` (git-ignored). For Amplify, `scripts/t004/push-secrets.sh` stores them as secrets on the `preview` environment.
+For local development put them in `.env.local` (git-ignored) and restart `npm run dev`. For Amplify, `scripts/t004/push-secrets.sh` stores them as secrets on the `preview` environment.
 
-### 5. Run locally
-
-```bash
-npm run dev        # http://localhost:3000
-```
-
-Point the App's webhook URL at `/api/github/webhook` (for local work, through a tunnel such as smee.io).
+Install the App on the repository you want to protect, open a pull request there, and the `limpid/gate` check appears on it.
 
 ### 6. Require the gate
 
@@ -115,7 +120,7 @@ aws amplifygen3 deploy          # deploys to the preview environment
 
 ## Competition links
 
-- AWS Agent Toolkit proof: [`docs/proofs/agent-toolkit/`](docs/proofs/agent-toolkit/)
+- AWS Agent Toolkit proof: [`docs/proofs/agent-toolkit/`](docs/proofs/agent-toolkit/) (placeholder until the evidence is added)
 - Demo repo: [magiccreater/limpid-gate-demo](https://github.com/magiccreater/limpid-gate-demo)
 - Demo video: coming with the submission
 - Builder Center article: coming with the submission

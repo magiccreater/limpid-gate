@@ -1,6 +1,8 @@
 # Proof: AWS Agent Toolkit with the Amplify skill
 
-The competition requires proof that the **AWS Amplify skill was installed in the AWS Agent Toolkit and used to build this app**. This folder holds that proof.
+> **Placeholder: no proof is attached yet.** This README is the only file here until the installation and usage evidence below is added.
+
+The competition requires proof that the **AWS Amplify skill was installed in the AWS Agent Toolkit and used to build this app**. This folder is where that proof goes.
 
 ## What goes here
 
