@@ -41,6 +41,7 @@ One new migration in `migrations/`, creating the plan's data model in `public` o
 - FR-010: The database MUST stamp `created_at`, `evaluated_at`, `signed_at` and `completed_at` itself, ignoring caller values. (code-reviewer)
 - FR-011: Evidence MUST only move forward (`running` never back to `pending`), and its `model_id` and `producer_app_id` MUST NOT change. A person signs off a revision at most once. (code-reviewer)
 - FR-012: Privileges MUST be explicit: `anon` none, `authenticated` only `select` (never on `webhook_deliveries`), `service_role` no `truncate`; `truncate` on the ledger is refused even for the table owner. (code-reviewer)
+- FR-013: A GitHub repo MUST be registrable again under a replacement installation. Repo uniqueness is per installation, `(installation_id, github_repo_id)`; the old row and its history stay in the old installation's RLS boundary. (Codex review of PR #9, 2026-12-12)
 
 ## Acceptance criteria
 - AC-001 (FR-002): Given a signed-in user who is a member of installation I, when they insert into `evidence` or `gate_decisions` for I through the Data API, then the request is refused and no row is written. The same holds for `anon`. (Adversarial test 1.)
@@ -53,6 +54,7 @@ One new migration in `migrations/`, creating the plan's data model in `public` o
 - AC-008 (FR-001, FR-008, FR-012): Given the migrations applied to the local stack, when `db lint --level error` runs, then it reports no errors; every table has `relrowsecurity = true`; privileges match FR-012; the tables are owned by the platform admin, not `service_role`; and `truncate` on `gate_decisions`, `signoffs`, `evidence` and `revisions` is refused.
 - AC-009 (FR-009): Given a revision and its PR, when `service_role` changes the revision's SHAs or policy version, or the PR's number or repo, or a repo's or installation's GitHub id, then each update is refused; updating a PR's `current_head_sha` and `state`, and a repo's `policy_version`, still succeeds. (test_ac_009)
 - AC-010 (FR-010): Given inserts with a backdated `evaluated_at`, `signed_at`, `created_at` and `completed_at`, then the stored times are the database's own. (test_ac_010)
+- AC-012 (FR-013): Given repo R of installation J with a PR, when `service_role` registers R's GitHub id under a new installation N, then it succeeds and a second registration under N is refused; a member of N sees only the new binding and none of J's PRs or revisions, and a member of J still sees J's history and not N's binding. (test_ac_012)
 - AC-011 (FR-011): Given a running evidence row, when `service_role` sets it back to pending or changes its `model_id`, then both are refused; a second sign-off by the same user on the same revision is refused. (test_ac_005_ac_011, test_ac_006)
 
 ## Edge cases
@@ -92,7 +94,7 @@ One new migration in `migrations/`, creating the plan's data model in `public` o
 
 ## Convergence
 Converged 2026-12-10 (Claude).
-- FR-001–FR-012 each map to a test: AC-001 `test_ac_001`, AC-002 `test_ac_002`, AC-003 `test_ac_003` and `test_ac_003b` (removal), AC-004 `test_ac_004`, AC-005 `test_ac_005`, AC-006 `test_ac_006`, AC-007 `test_ac_007`, AC-008 `test_ac_008` (catalog), AC-009 `test_ac_009`, AC-010 `test_ac_010`, AC-011 `test_ac_005_ac_011` and `test_ac_006`. 11/11 pass on the local stack; `db lint --level error` is empty.
+- FR-001–FR-012 each map to a test: AC-001 `test_ac_001`, AC-002 `test_ac_002`, AC-003 `test_ac_003` and `test_ac_003b` (removal), AC-004 `test_ac_004`, AC-005 `test_ac_005`, AC-006 `test_ac_006`, AC-007 `test_ac_007`, AC-008 `test_ac_008` (catalog), AC-009 `test_ac_009`, AC-010 `test_ac_010`, AC-011 `test_ac_005_ac_011` and `test_ac_006`, AC-012 `test_ac_012` (added 2026-12-12, proved on disposable PostgreSQL 16 with SQL; the Data API run is still to do). 11/11 pass on the local stack; `db lint --level error` is empty.
 - Edge cases covered: a member of two installations sees both (A in I and K); removal takes effect at once; a member sees only their own memberships; `usage` is isolated; every child table refuses a cross-installation parent.
 - Mutation check: five deliberate breaks (browser insert grant and policy on evidence; no append-only trigger on gate_decisions; editable revisions; caller-set decision time; TRUNCATE for service_role) each turned the matching test red; all restored.
 - Decided, not built: the link from `installation_members.user_id` to `auth."user"` stays (the platform documents it as supported); `signoffs.user_id` has no such link, so the audit row outlives the account.

@@ -258,6 +258,28 @@ describe.skipIf(!RUN)("T-005 ledger access rules (local stack)", () => {
     refused((await svc.from("signoffs").insert({ installation_id: I.installation, revision_id: J.revision, user_id: "x" })) as Res, FK);
   });
 
+  it("test_ac_012: a repo re-registers under a replacement installation; its history stays in the old one", async () => {
+    // J's repo, with retained PR history, is reinstalled as a new GitHub installation that user A belongs to.
+    const old = ok(await svc.from("repos").select("github_repo_id, full_name").eq("id", J.repo).single());
+    const replacement = ok(await svc.from("installations").insert({ github_installation_id: bigId(), account_login: "t005" }).select("id").single()).id;
+    ok(await svc.from("installation_members").insert({ installation_id: replacement, user_id: users.a.id }));
+    const rebound = ok(
+      await svc.from("repos").insert({ installation_id: replacement, github_repo_id: old.github_repo_id, full_name: old.full_name, policy_version: policy() }).select("id").single(),
+    ).id;
+    ok(await svc.from("pull_requests").insert({ installation_id: replacement, repo_id: rebound, number: 1, current_head_sha: sha() }));
+    // One binding per installation.
+    refused((await svc.from("repos").insert({ installation_id: replacement, github_repo_id: old.github_repo_id, full_name: old.full_name, policy_version: policy() })) as Res, /^23505 /);
+
+    // A sees the new binding only; B (the old installation) still sees the history and not the new binding.
+    const aRepos = ok(await clients.a.from("repos").select("id").eq("github_repo_id", old.github_repo_id)) as { id: number }[];
+    expect(aRepos.map((r) => r.id)).toEqual([rebound]);
+    expect(ok(await clients.a.from("pull_requests").select("id").eq("repo_id", J.repo))).toEqual([]);
+    expect(ok(await clients.a.from("revisions").select("id").eq("id", J.revision))).toEqual([]);
+    const bRepos = ok(await clients.b.from("repos").select("id").eq("github_repo_id", old.github_repo_id)) as { id: number }[];
+    expect(bRepos.map((r) => r.id)).toEqual([J.repo]);
+    expect(ok(await clients.b.from("pull_requests").select("id").eq("repo_id", J.repo))).toHaveLength(1);
+  });
+
   it("test_ac_007: a webhook delivery id is recorded once", async () => {
     const delivery_id = `t005-${randomBytes(8).toString("hex")}`;
     ok(await svc.from("webhook_deliveries").insert({ delivery_id, event: "pull_request" }));
