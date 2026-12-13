@@ -2,14 +2,22 @@
 --
 -- 1. evidence gains external_id (GitHub's check-run id for CI) and counts.
 --    counts = false marks a late result stored for audit only: a CI run older
---    (lower GitHub id) than one already recorded for the same check. Both are
---    part of an attempt's identity, so neither can change after insert.
--- 2. Server-only helpers (service_role only, like T-006's):
---    limpid_sync_revision   upsert installation, repo, PR and revision
---    limpid_record_ci_run   one evidence attempt per GitHub check run
---    limpid_start_attempt   next attempt for a scan or model review
---    limpid_finish_attempt  record an attempt's result (old attempts too)
---    limpid_record_decision append a gate decision when it changes
+--    (lower GitHub id) than one already recorded for the same check from the
+--    same producer. Both are part of an attempt's identity, so neither can
+--    change after insert. A CI check is identified by (producer app, name):
+--    two apps reporting a check with the same name are separate evidence.
+-- 2. pull_requests gains current_revision_id (the revision the PR is judged
+--    by now) and ledger_version, bumped by every evidence or sign-off change
+--    on any of its revisions. A decision is appended only for the current
+--    revision and only if nothing changed since the evaluation read its
+--    snapshot, so a delayed evaluation can never record an outdated verdict.
+-- 3. Server-only helpers (service_role only, like T-006's):
+--    limpid_sync_revision     upsert installation, repo, PR and revision
+--    limpid_record_ci_run     one evidence attempt per GitHub check run
+--    limpid_start_attempt     next attempt for a scan or model review
+--    limpid_finish_attempt    record an attempt's result (old attempts too)
+--    limpid_revision_snapshot evidence, sign-off and version, read at once
+--    limpid_record_decision   append a decision when it changed and is current
 --    Attempt numbers are taken while the pull request's row is locked, so two
 --    concurrent callers never get the same number (plan rule 2).
 
@@ -19,8 +27,15 @@ alter table public.evidence
   add column external_id text check (external_id is null or external_id <> ''),
   add column counts boolean not null default true;
 
-create unique index evidence_external_idx on public.evidence (revision_id, kind, source, external_id)
+create unique index evidence_external_idx on public.evidence (revision_id, kind, source, producer_app_id, external_id)
   where external_id is not null;
+
+-- Attempt numbers are per stream: (kind, source) plus the producer for CI. NULLS NOT DISTINCT keeps
+-- scans and model reviews (no producer) unique per (kind, source) as before.
+alter table public.evidence add constraint evidence_ci_has_producer check (kind <> 'ci_check' or producer_app_id is not null);
+alter table public.evidence drop constraint evidence_revision_id_kind_source_attempt_num_key;
+alter table public.evidence add constraint evidence_stream_attempt_key
+  unique nulls not distinct (revision_id, kind, source, producer_app_id, attempt_num);
 
 create or replace function public.limpid_evidence_guard() returns trigger
   language plpgsql
@@ -50,14 +65,42 @@ begin
 end
 $$;
 
--- ---------- 2. helpers ----------
+-- ---------- 2. current revision and ledger version ----------
 
--- Upsert the installation, repo and pull request, point the PR at p_head, and
--- return the revision (pr, head, base, policy version), creating it if new.
+alter table public.pull_requests
+  add column current_revision_id bigint,
+  add column ledger_version bigint not null default 0;
+
+-- Any evidence or sign-off change on a revision bumps its PR's ledger_version.
+create function public.limpid_bump_ledger_version() returns trigger
+  language plpgsql
+  set search_path = ''
+as $$
+begin
+  update public.pull_requests p
+     set ledger_version = p.ledger_version + 1
+   where p.id = (select v.pr_id from public.revisions v where v.id = new.revision_id);
+  return null;
+end
+$$;
+revoke all on function public.limpid_bump_ledger_version() from public;
+
+create trigger evidence_bump_version after insert or update on public.evidence
+  for each row execute function public.limpid_bump_ledger_version();
+create trigger signoffs_bump_version after insert on public.signoffs
+  for each row execute function public.limpid_bump_ledger_version();
+
+-- ---------- 3. helpers ----------
+
+-- Upsert the installation, repo and pull request, make the revision (pr, head,
+-- base, policy version) the PR's current one, creating it if new, and return
+-- it. eligible_since is null when this is the PR's first revision for this
+-- head: every CI run on the head can count. Otherwise (the base or the policy
+-- changed on the same head) only runs started at or after that time can count.
 create function public.limpid_sync_revision(
   p_installation bigint, p_account text, p_github_repo_id bigint, p_full_name text,
   p_pr integer, p_head text, p_base text, p_policy_version text)
-  returns table (revision_id bigint, pr_id bigint, installation_id bigint)
+  returns table (revision_id bigint, pr_id bigint, installation_id bigint, eligible_since timestamptz)
   language plpgsql
   set search_path = ''
 as $$
@@ -66,7 +109,8 @@ declare
   inst_id bigint;
   r_id bigint;
   p_id bigint;
-  rev_id bigint;
+  rev public.revisions;
+  earlier boolean;
 begin
   insert into public.installations (github_installation_id, account_login)
   values (p_installation, p_account)
@@ -89,10 +133,13 @@ begin
   insert into public.revisions (installation_id, pr_id, head_sha, base_sha, policy_version)
   values (inst_id, p_id, p_head, p_base, p_policy_version)
   on conflict (pr_id, head_sha, base_sha, policy_version) do nothing;
-  select v.id into rev_id from public.revisions v
+  select * into rev from public.revisions v
    where v.pr_id = p_id and v.head_sha = p_head and v.base_sha = p_base and v.policy_version = p_policy_version;
 
-  return query select rev_id, p_id, inst_id;
+  update public.pull_requests p set current_revision_id = rev.id where p.id = p_id;
+
+  select exists (select 1 from public.revisions o where o.pr_id = p_id and o.head_sha = p_head and o.id < rev.id) into earlier;
+  return query select rev.id, p_id, inst_id, case when earlier then rev.created_at end;
 end
 $$;
 
@@ -113,9 +160,9 @@ begin
 end
 $$;
 
--- One evidence attempt per GitHub check run. A new run gets the next attempt
--- number; a run older than one already recorded for this check is stored with
--- counts = false. A known run's status only moves forward.
+-- One evidence attempt per GitHub check run of the check (p_producer, p_source).
+-- A new run gets the next attempt number; a run older than one already recorded
+-- for that check is stored with counts = false. A known run's status only moves forward.
 create function public.limpid_record_ci_run(
   p_revision bigint, p_source text, p_producer bigint, p_check_run_id bigint, p_status text)
   returns table (evidence_id bigint, attempt_num integer, counts boolean)
@@ -132,10 +179,14 @@ begin
   if p_status not in ('pending', 'running', 'pass', 'fail', 'error') then
     raise exception 'limpid: unknown evidence status %', p_status using errcode = '22023';
   end if;
+  if p_producer is null then
+    raise exception 'limpid: a CI run needs its producer app id' using errcode = '22023';
+  end if;
   rev := public.limpid_lock_revision(p_revision);
 
   select * into e from public.evidence x
-   where x.revision_id = p_revision and x.kind = 'ci_check' and x.source = p_source and x.external_id = p_check_run_id::text;
+   where x.revision_id = p_revision and x.kind = 'ci_check' and x.source = p_source
+     and x.producer_app_id = p_producer and x.external_id = p_check_run_id::text;
   if found then
     if e.status not in ('pass', 'fail', 'error') and e.status <> p_status
        and not (e.status = 'running' and p_status = 'pending') then
@@ -147,7 +198,7 @@ begin
 
   select max(x.external_id::bigint), coalesce(max(x.attempt_num), 0) into newest, last_attempt
     from public.evidence x
-   where x.revision_id = p_revision and x.kind = 'ci_check' and x.source = p_source;
+   where x.revision_id = p_revision and x.kind = 'ci_check' and x.source = p_source and x.producer_app_id = p_producer;
 
   return query
   insert into public.evidence as x (installation_id, revision_id, kind, source, producer_app_id, attempt_num, status, external_id, counts)
@@ -210,25 +261,57 @@ begin
 end
 $$;
 
--- Append a decision for the revision unless it equals the latest one.
--- Returns true when a row was appended.
-create function public.limpid_record_decision(p_revision bigint, p_decision text, p_reasons jsonb)
-  returns boolean
+-- Everything an evaluation needs, read in one statement (one consistent
+-- snapshot): the PR's ledger version, whether the revision is current, its
+-- sign-off, and every evidence attempt.
+create function public.limpid_revision_snapshot(p_revision bigint)
+  returns jsonb
+  language sql
+  stable
+  set search_path = ''
+as $$
+  select jsonb_build_object(
+    'version', p.ledger_version,
+    'current', p.current_revision_id = v.id,
+    'signed_off', exists (select 1 from public.signoffs s where s.revision_id = v.id),
+    'evidence', coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'kind', e.kind, 'source', e.source, 'producer_app_id', e.producer_app_id, 'model_id', e.model_id,
+               'attempt_num', e.attempt_num, 'status', e.status, 'blocking_count', e.blocking_count, 'counts', e.counts)
+             order by e.id)
+        from public.evidence e where e.revision_id = v.id), '[]'::jsonb))
+  from public.revisions v
+  join public.pull_requests p on p.id = v.pr_id
+  where v.id = p_revision
+$$;
+
+-- Append a decision evaluated from the snapshot at p_version. Returns:
+--   stale     - the revision isn't the PR's current one, or the ledger changed
+--               since the snapshot: nothing appended; evaluate again
+--   unchanged - equals the revision's latest decision: nothing appended
+--   appended
+create function public.limpid_record_decision(p_revision bigint, p_version bigint, p_decision text, p_reasons jsonb)
+  returns text
   language plpgsql
   set search_path = ''
 as $$
 declare
   rev public.revisions;
+  pr public.pull_requests;
   last public.gate_decisions;
 begin
   rev := public.limpid_lock_revision(p_revision);
+  select * into pr from public.pull_requests p where p.id = rev.pr_id;
+  if pr.current_revision_id is distinct from rev.id or pr.ledger_version <> p_version then
+    return 'stale';
+  end if;
   select * into last from public.gate_decisions d where d.revision_id = p_revision order by d.id desc limit 1;
   if found and last.decision = p_decision and last.reasons = p_reasons then
-    return false;
+    return 'unchanged';
   end if;
   insert into public.gate_decisions (installation_id, revision_id, decision, reasons)
   values (rev.installation_id, p_revision, p_decision, p_reasons);
-  return true;
+  return 'appended';
 end
 $$;
 
@@ -237,10 +320,12 @@ revoke all on function public.limpid_lock_revision(bigint) from public, anon, au
 revoke all on function public.limpid_record_ci_run(bigint, text, bigint, bigint, text) from public, anon, authenticated;
 revoke all on function public.limpid_start_attempt(bigint, text, text, text) from public, anon, authenticated;
 revoke all on function public.limpid_finish_attempt(bigint, text, integer, jsonb, numeric) from public, anon, authenticated;
-revoke all on function public.limpid_record_decision(bigint, text, jsonb) from public, anon, authenticated;
+revoke all on function public.limpid_revision_snapshot(bigint) from public, anon, authenticated;
+revoke all on function public.limpid_record_decision(bigint, bigint, text, jsonb) from public, anon, authenticated;
 grant execute on function public.limpid_sync_revision(bigint, text, bigint, text, integer, text, text, text) to service_role;
 grant execute on function public.limpid_lock_revision(bigint) to service_role;
 grant execute on function public.limpid_record_ci_run(bigint, text, bigint, bigint, text) to service_role;
 grant execute on function public.limpid_start_attempt(bigint, text, text, text) to service_role;
 grant execute on function public.limpid_finish_attempt(bigint, text, integer, jsonb, numeric) to service_role;
-grant execute on function public.limpid_record_decision(bigint, text, jsonb) to service_role;
+grant execute on function public.limpid_revision_snapshot(bigint) to service_role;
+grant execute on function public.limpid_record_decision(bigint, bigint, text, jsonb) to service_role;

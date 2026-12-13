@@ -14,6 +14,7 @@ const policy = (over: Partial<GatePolicy> = {}): GatePolicy => ({
 const ci = (attemptNum: number, status: Evidence["status"], over: Partial<Evidence> = {}): Evidence => ({
   kind: "ci_check",
   source: "verify",
+  producerAppId: CI_APP,
   attemptNum,
   status,
   blockingCount: 0,
@@ -24,6 +25,7 @@ const ci = (attemptNum: number, status: Evidence["status"], over: Partial<Eviden
 const review = (family: Evidence["modelFamily"], attemptNum: number, status: Evidence["status"], blockingCount = 0): Evidence => ({
   kind: "model_review",
   source: family ?? "unknown",
+  producerAppId: null,
   attemptNum,
   status,
   blockingCount,
@@ -33,6 +35,7 @@ const review = (family: Evidence["modelFamily"], attemptNum: number, status: Evi
 const scan = (kind: "secret_scan" | "pattern_scan", status: Evidence["status"], blockingCount = 0): Evidence => ({
   kind,
   source: "limpid-scanner",
+  producerAppId: null,
   attemptNum: 1,
   status,
   blockingCount,
@@ -51,7 +54,7 @@ describe("evaluateGate (T-007)", () => {
   it("test_ac_002: a failing re-run after a pass turns the gate red: the latest attempt wins (adversarial test 3)", () => {
     const result = evaluateGate({ policy: policy(), evidence: [ci(1, "pass"), ci(2, "fail")], signedOff: false });
     expect(result.decision).toBe("fail");
-    expect(result.reasons[0]).toMatch(/`verify` failed \(attempt 2\)/);
+    expect(result.reasons[0]).toMatch(/`verify` \(app 15368\) failed \(attempt 2\)/);
   });
 
   it("test_ac_003: a late pass from an older attempt never turns the gate green (adversarial test 4)", () => {
@@ -66,7 +69,7 @@ describe("evaluateGate (T-007)", () => {
     const p = policy({ requiredCiChecks: [{ appId: CI_APP, name: "verify" }, { appId: CI_APP, name: "lint" }] });
     const result = evaluateGate({ policy: p, evidence: [ci(1, "pass"), ci(1, "running", { source: "lint" })], signedOff: false });
     expect(result.decision).toBe("pending");
-    expect(result.reasons).toEqual(["CI check `lint` is running (attempt 1)."]);
+    expect(result.reasons).toEqual(["CI check `lint` (app 15368) is running (attempt 1)."]);
     expect(evaluateGate({ policy: p, evidence: [ci(1, "pass"), ci(1, "pending", { source: "lint" })], signedOff: false }).decision).toBe("pending");
   });
 
@@ -74,8 +77,20 @@ describe("evaluateGate (T-007)", () => {
     const stricter = policy({ requiredCiChecks: [{ appId: CI_APP, name: "verify" }, { appId: CI_APP, name: "lint" }] });
     expect(evaluateGate({ policy: stricter, evidence: [ci(1, "pass")], signedOff: false })).toEqual({
       decision: "pending",
-      reasons: ["CI check `lint` hasn't reported on this revision yet."],
+      reasons: ["CI check `lint` (app 15368) hasn't reported on this revision yet."],
     });
+  });
+
+  it("test_ac_010: two producers' same-named checks are separate requirements; neither can stand in for the other (Codex P1)", () => {
+    const OTHER = 4242;
+    const both = policy({ requiredCiChecks: [{ appId: CI_APP, name: "verify" }, { appId: OTHER, name: "verify" }] });
+    // One producer passed, the other hasn't reported.
+    expect(evaluateGate({ policy: both, evidence: [ci(1, "pass")], signedOff: false }).decision).toBe("pending");
+    // The other producer failed; a newer pass from the first producer doesn't hide it.
+    const result = evaluateGate({ policy: both, evidence: [ci(1, "fail", { producerAppId: OTHER }), ci(2, "pass")], signedOff: false });
+    expect(result.decision).toBe("fail");
+    expect(result.reasons[0]).toMatch(/app 4242/);
+    expect(evaluateGate({ policy: both, evidence: [ci(1, "pass", { producerAppId: OTHER }), ci(1, "pass")], signedOff: false }).decision).toBe("pass");
   });
 
   it("a failure is shown even while another piece still runs", () => {
@@ -124,7 +139,7 @@ describe("evaluateGate (T-007)", () => {
   });
 
   it("latestAttempts keeps the highest counting attempt per (kind, source)", () => {
-    const latest = latestAttempts([ci(1, "pass"), ci(3, "fail"), ci(2, "running"), ci(4, "pass", { counts: false })]);
-    expect([...latest.values()]).toEqual([ci(3, "fail")]);
+    const latest = latestAttempts([ci(1, "pass"), ci(3, "fail"), ci(2, "running"), ci(4, "pass", { counts: false }), ci(5, "pass", { producerAppId: 4242 })]);
+    expect([...latest.values()]).toEqual([ci(3, "fail"), ci(5, "pass", { producerAppId: 4242 })]);
   });
 });

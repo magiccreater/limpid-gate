@@ -45,6 +45,7 @@ function repoGitHub(token: string, owner: string, repo: string): RepoGitHub {
         status: r.status,
         conclusion: r.conclusion,
         producerAppId: r.app?.id ?? null,
+        startedAt: r.started_at ?? null,
       }));
       return { runs, complete: list.complete, totalCount: list.totalCount };
     },

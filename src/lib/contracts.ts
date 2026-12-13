@@ -85,7 +85,9 @@ export interface Evidence {
   kind: EvidenceKind;
   /** CI check name, scanner name, or model family. */
   source: string;
-  /** Assigned by the ledger; only the highest one of a (kind, source) counts. */
+  /** The GitHub App that produced a CI check; a check is identified by (producer, name). Null for other kinds. */
+  producerAppId: number | null;
+  /** Assigned by the ledger; only the highest one of a (kind, producer, source) counts. */
   attemptNum: number;
   status: EvidenceStatus;
   blockingCount: number;

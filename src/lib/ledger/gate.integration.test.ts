@@ -40,8 +40,8 @@ class FakeGitHub implements GateGitHub {
   runs: ObservedCheckRun[] = [];
   published: SpikeVerdict["kind"][] = [];
   constructor(public pull: PullSnapshot) {}
-  ci(name: string, status: string, conclusion: string | null) {
-    this.runs.push({ id: this.nextId++, name, headSha: this.pull.headSha, status, conclusion, producerAppId: CI });
+  ci(name: string, status: string, conclusion: string | null, app = CI, startedAt = new Date()) {
+    this.runs.push({ id: this.nextId++, name, headSha: this.pull.headSha, status, conclusion, producerAppId: app, startedAt: startedAt.toISOString() });
   }
   async getPull() {
     return { ...this.pull };
@@ -75,7 +75,8 @@ describe.skipIf(!RUN)("T-007 gate ledger (local stack)", () => {
       ["limpid_record_ci_run", { p_revision: 1, p_source: "verify", p_producer: CI, p_check_run_id: 1, p_status: "pass" }],
       ["limpid_start_attempt", { p_revision: 1, p_kind: "model_review", p_source: "anthropic" }],
       ["limpid_finish_attempt", { p_evidence: 1, p_status: "pass" }],
-      ["limpid_record_decision", { p_revision: 1, p_decision: "pass", p_reasons: [] }],
+      ["limpid_revision_snapshot", { p_revision: 1 }],
+      ["limpid_record_decision", { p_revision: 1, p_version: 0, p_decision: "pass", p_reasons: [] }],
     ];
     for (const [fn, args] of calls) {
       const res = await anon.rpc(fn, args);
@@ -86,11 +87,15 @@ describe.skipIf(!RUN)("T-007 gate ledger (local stack)", () => {
   it("syncRevision is idempotent and a new head, base or policy version is a new revision on the same PR", async () => {
     const input = revisionInput();
     const first = await store.syncRevision(input);
+    expect(first.eligibleSince).toBeNull(); // the PR's first revision for this head
     expect(await store.syncRevision(input)).toEqual(first);
     const pushed = await store.syncRevision({ ...input, headSha: sha() });
     const rebased = await store.syncRevision({ ...input, baseSha: sha() });
     const repoliced = await store.syncRevision({ ...input, policyVersion: version() });
     expect(new Set([first.revisionId, pushed.revisionId, rebased.revisionId, repoliced.revisionId]).size).toBe(4);
+    expect(pushed.eligibleSince).toBeNull(); // a new head: every run on it can count
+    expect(rebased.eligibleSince).toBeInstanceOf(Date); // same head, new base: only runs since then
+    expect(repoliced.eligibleSince).toBeInstanceOf(Date);
     expect(new Set([first.prId, pushed.prId, rebased.prId, repoliced.prId])).toEqual(new Set([first.prId]));
   });
 
@@ -108,7 +113,7 @@ describe.skipIf(!RUN)("T-007 gate ledger (local stack)", () => {
     expect(await store.recordCiRun(revisionId, { source: "verify", producerAppId: CI, checkRunId: 500, status: "pending" })).toMatchObject({ attemptNum: 1 });
     await store.recordCiRun(revisionId, { source: "verify", producerAppId: CI, checkRunId: 500, status: "fail" });
     await store.recordCiRun(revisionId, { source: "verify", producerAppId: CI, checkRunId: 500, status: "pass" });
-    const evidence = await store.listEvidence(revisionId);
+    const { evidence } = await store.snapshot(revisionId);
     expect(evidence.map((e) => [e.attemptNum, e.status, e.counts])).toEqual([
       [1, "fail", true],
       [2, "pass", false],
@@ -127,7 +132,7 @@ describe.skipIf(!RUN)("T-007 gate ledger (local stack)", () => {
     await store.startAttempt(revisionId, "model_review", "anthropic", "global.anthropic.claude-opus-4-8");
     expect(await store.finishAttempt(first.evidenceId, { status: "pass", blockingCount: 0 })).toBe("recorded");
     expect(await store.finishAttempt(first.evidenceId, { status: "fail", blockingCount: 1 })).toBe("final");
-    const evidence = await store.listEvidence(revisionId);
+    const { evidence } = await store.snapshot(revisionId);
     expect(evidence.map((e) => [e.attemptNum, e.status, e.modelFamily])).toEqual([
       [1, "pass", "anthropic"],
       [2, "running", "anthropic"],
@@ -136,29 +141,68 @@ describe.skipIf(!RUN)("T-007 gate ledger (local stack)", () => {
     expect(evaluateGate({ policy, evidence, signedOff: false }).decision).toBe("pending");
   });
 
-  it("test_ac_007: a decision is appended only when it changes", async () => {
-    const { revisionId } = await store.syncRevision(revisionInput());
-    expect(await store.recordDecision(revisionId, { decision: "pending", reasons: ["waiting"] })).toBe(true);
-    expect(await store.recordDecision(revisionId, { decision: "pending", reasons: ["waiting"] })).toBe(false);
-    expect(await store.recordDecision(revisionId, { decision: "pass", reasons: ["ok"] })).toBe(true);
+  it("test_ac_007_ac_011: a decision is appended only when it changed and its snapshot is still current", async () => {
+    const input = revisionInput();
+    const { revisionId } = await store.syncRevision(input);
+    const v0 = (await store.snapshot(revisionId)).version;
+    expect(await store.recordDecision(revisionId, v0, { decision: "pending", reasons: ["waiting"] })).toBe("appended");
+    expect(await store.recordDecision(revisionId, v0, { decision: "pending", reasons: ["waiting"] })).toBe("unchanged");
+
+    // A passing snapshot, then a newer failure lands before the pass is written: the pass is stale.
+    await store.recordCiRun(revisionId, { source: "verify", producerAppId: CI, checkRunId: 1, status: "pass" });
+    const passing = await store.snapshot(revisionId);
+    await store.recordCiRun(revisionId, { source: "verify", producerAppId: CI, checkRunId: 2, status: "fail" });
+    const failing = await store.snapshot(revisionId);
+    expect(failing.version).toBeGreaterThan(passing.version);
+    expect(await store.recordDecision(revisionId, failing.version, { decision: "fail", reasons: ["f"] })).toBe("appended");
+    expect(await store.recordDecision(revisionId, passing.version, { decision: "pass", reasons: ["p"] })).toBe("stale");
+
+    // Once the PR moved to another revision, the old one can't record.
+    await store.syncRevision({ ...input, headSha: sha() });
+    expect(await store.recordDecision(revisionId, (await store.snapshot(revisionId)).version, { decision: "pass", reasons: [] })).toBe("stale");
     const rows = await svc.from("gate_decisions").select("decision").eq("revision_id", revisionId).order("id");
-    expect(rows.data?.map((r) => r.decision)).toEqual(["pending", "pass"]);
+    expect(rows.data?.map((r) => r.decision)).toEqual(["pending", "fail"]);
   });
 
-  it("test_ac_001_ac_005: reconcile over the Postgres ledger: a push and a policy change each start over (adversarial tests 2 and 10)", async () => {
+  it("test_ac_010: a CI attempt without a producer is refused; scans keep one attempt stream per (kind, source)", async () => {
+    const { revisionId } = await store.syncRevision(revisionInput());
+    const rev = await svc.from("revisions").select("installation_id").eq("id", revisionId).single();
+    const base = { installation_id: rev.data!.installation_id, revision_id: revisionId, status: "pending", attempt_num: 1 };
+    expect((await svc.from("evidence").insert({ ...base, kind: "ci_check", source: "verify" })).error?.code).toBe("23514");
+    expect((await svc.from("evidence").insert({ ...base, kind: "secret_scan", source: "limpid-scanner" })).error).toBeNull();
+    expect((await svc.from("evidence").insert({ ...base, kind: "secret_scan", source: "limpid-scanner" })).error?.code).toBe("23505");
+  });
+
+  it("test_ac_010: two producers' same-named checks are separate streams in Postgres (Codex P1)", async () => {
+    const { revisionId } = await store.syncRevision(revisionInput());
+    expect(await store.recordCiRun(revisionId, { source: "verify", producerAppId: CI, checkRunId: 900, status: "pass" })).toMatchObject({ attemptNum: 1, counts: true });
+    // A lower run id from ANOTHER producer is not "late": it's that producer's first attempt.
+    expect(await store.recordCiRun(revisionId, { source: "verify", producerAppId: 4242, checkRunId: 800, status: "fail" })).toMatchObject({ attemptNum: 1, counts: true });
+    const policy = policyFromTrusted([{ appId: CI, name: "verify" }, { appId: 4242, name: "verify" }]);
+    const { evidence } = await store.snapshot(revisionId);
+    expect(evidence.map((e) => e.producerAppId)).toEqual([CI, 4242]);
+    expect(evaluateGate({ policy, evidence, signedOff: false }).decision).toBe("fail");
+  });
+
+  it("test_ac_001_ac_005: reconcile over the Postgres ledger: a push, a base change and a policy change each start over (adversarial tests 2 and 10)", async () => {
     const ref = { githubInstallationId: randomInt(1, 2 ** 40), owner: "acme", repo: "demo" };
     const gh = new FakeGitHub({ number: 1, state: "open", headSha: sha(), isFork: false, baseSha: sha(), baseRepoId: randomInt(1, 2 ** 40) });
     const verify = policyFromTrusted([{ appId: CI, name: "verify" }]);
     const strict = policyFromTrusted([{ appId: CI, name: "verify" }, { appId: CI, name: "lint" }]);
     const run = (p = verify) => reconcileGate(gh, 1, ledgerDecider(store, ref, p), 777);
+    const ago = new Date(Date.now() - 60_000);
 
-    gh.ci("verify", "completed", "success");
+    gh.ci("verify", "completed", "success", CI, ago);
     expect((await run()).verdict).toBe("pass");
-    expect((await run(strict)).verdict).toBe("pending"); // policy change
+    expect((await run(strict)).verdict).toBe("pending"); // policy change: the old verify run doesn't count
+    gh.pull = { ...gh.pull, baseSha: sha() }; // base change on the same head
+    expect((await run()).verdict).toBe("pending");
+    gh.ci("verify", "completed", "success", CI, new Date(Date.now() + 1_000)); // re-run after the change
+    expect((await run()).verdict).toBe("pass");
     gh.pull = { ...gh.pull, headSha: sha() }; // push
     expect((await run()).verdict).toBe("pending");
     gh.ci("verify", "completed", "success");
     expect((await run()).verdict).toBe("pass");
-    expect(gh.published).toEqual(["pass", "pending", "pending", "pass"]);
+    expect(gh.published).toEqual(["pass", "pending", "pass", "pending", "pass"]);
   });
 });

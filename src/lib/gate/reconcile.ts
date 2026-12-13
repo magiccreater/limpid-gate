@@ -6,7 +6,7 @@ import { decideGate, type ObservedCheckRun, type SpikeVerdict, type TrustedCheck
  * them as evidence and evaluates the revision; a plain list of trusted checks uses the
  * spike's stateless rule.
  */
-export type Decider = (pull: PullSnapshot, evidenceRuns: ObservedCheckRun[]) => Promise<SpikeVerdict>;
+export type Decider = (pull: PullSnapshot, evidenceRuns: ObservedCheckRun[], ctx?: ReconcileContext) => Promise<SpikeVerdict>;
 
 export const GATE_CHECK_NAME = "limpid/gate";
 
@@ -93,7 +93,7 @@ export async function reconcileGate(
           }
         : Array.isArray(decide)
           ? decideGate(headSha, evidence, decide)
-          : await decide(pull, evidence);
+          : await decide(pull, evidence, ctx);
 
     const newestOurs = ours.sort((a, b) => b.id - a.id)[0];
     if (matches(newestOurs, verdict)) {

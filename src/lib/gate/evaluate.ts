@@ -21,20 +21,25 @@ const KIND_LABEL: Record<EvidenceKind, string> = {
   external_reviewer: "External reviewer",
 };
 
-/** The latest counting attempt of each (kind, source). */
+/** Identifies one stream of attempts: a CI check is (producer app, name), so two apps' same-named checks never mix. */
+export function streamKey(kind: EvidenceKind, source: string, producerAppId: number | null): string {
+  return `${kind}\u0000${producerAppId ?? ""}\u0000${source}`;
+}
+
+/** The latest counting attempt of each (kind, producer, source). */
 export function latestAttempts(evidence: Evidence[]): Map<string, Evidence> {
   const latest = new Map<string, Evidence>();
   for (const e of evidence) {
     if (!e.counts) continue;
-    const key = `${e.kind}\u0000${e.source}`;
+    const key = streamKey(e.kind, e.source, e.producerAppId);
     const current = latest.get(key);
     if (!current || e.attemptNum > current.attemptNum) latest.set(key, e);
   }
   return latest;
 }
 
-function label(e: Pick<Evidence, "kind" | "source">): string {
-  return `${KIND_LABEL[e.kind]} \`${e.source}\``;
+function label(e: Pick<Evidence, "kind" | "source" | "producerAppId">): string {
+  return `${KIND_LABEL[e.kind]} \`${e.source}\`${e.kind === "ci_check" && e.producerAppId !== null ? ` (app ${e.producerAppId})` : ""}`;
 }
 
 function attempt(e: Evidence): string {
@@ -68,8 +73,8 @@ export const evaluateGate: EvaluateGate = ({ policy, evidence, signedOff }): Gat
 
   // CI: every required check must have a latest attempt that passed.
   for (const check of policy.requiredCiChecks) {
-    const e = latest.get(`ci_check\u0000${check.name}`);
-    if (!e) waiting.push(`CI check \`${check.name}\` hasn't reported on this revision yet.`);
+    const e = latest.get(streamKey("ci_check", check.name, check.appId));
+    if (!e) waiting.push(`CI check \`${check.name}\` (app ${check.appId}) hasn't reported on this revision yet.`);
     else judge(e, false);
   }
 

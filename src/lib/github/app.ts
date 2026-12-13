@@ -131,6 +131,7 @@ export interface ApiCheckRun {
   head_sha: string;
   status: string;
   conclusion: string | null;
+  started_at?: string | null;
   app: { id: number } | null;
 }
 

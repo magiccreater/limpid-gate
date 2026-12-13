@@ -2,19 +2,29 @@
  * Decide the gate from the evidence ledger (T-007).
  *
  * For the PR's current head it syncs the revision (PR, head SHA, base SHA,
- * policy version), records every trusted CI run on that head as an evidence
- * attempt (the database numbers attempts, and an older run recorded after a
- * newer one never counts), evaluates the revision's evidence, and appends the
- * decision when it changed. Evidence of any other head, base or policy version
- * belongs to another revision, so it can't count here.
+ * policy version) and records every eligible trusted CI run on that head as an
+ * evidence attempt of its check (producer app, name). The database numbers
+ * attempts, and an older run recorded after a newer one never counts. Then it
+ * evaluates one consistent snapshot of the revision and appends the decision
+ * only if nothing changed since that snapshot.
+ *
+ * Eligibility: the PR's first revision for a head takes every run on the head.
+ * A later revision for the same head (the base or the policy changed) takes
+ * only runs started at or after it was created, so it starts with no evidence
+ * and needs fresh runs (adversarial tests 2 and 10).
+ *
+ * A worker that stalled past its deadline (its lease may be someone else's
+ * now) must not write: the context's guard runs before every ledger write.
  */
-import type { GatePolicy } from "../contracts";
-import type { EvidenceStatus } from "../contracts";
+import type { EvidenceStatus, GatePolicy } from "../contracts";
 import type { GateLedger } from "../ledger/store";
 import { evaluateGate } from "./evaluate";
 import { policyVersion } from "./policy";
-import type { Decider } from "./reconcile";
+import type { Decider, ReconcileContext } from "./reconcile";
 import { isTrusted, type ObservedCheckRun } from "./spike";
+
+/** Evaluations retried when the ledger changes underneath them before the decision is written. */
+export const MAX_DECISION_TRIES = 3;
 
 /** GitHub's check-run state as an evidence status. Only `success` passes; any other conclusion fails. */
 export function ciStatus(run: Pick<ObservedCheckRun, "status" | "conclusion">): EvidenceStatus {
@@ -22,10 +32,24 @@ export function ciStatus(run: Pick<ObservedCheckRun, "status" | "conclusion">): 
   return run.conclusion === "success" ? "pass" : "fail";
 }
 
+/** Whether a run can be evidence for a revision whose runs must have started at or after `eligibleSince`. */
+export function eligible(run: Pick<ObservedCheckRun, "startedAt">, eligibleSince: Date | null): boolean {
+  if (eligibleSince === null) return true;
+  if (!run.startedAt) return false; // unknown start: it can't prove it ran for this revision
+  const started = Date.parse(run.startedAt);
+  return Number.isFinite(started) && started >= eligibleSince.getTime();
+}
+
 export function ledgerDecider(store: GateLedger, ref: { githubInstallationId: number; owner: string; repo: string }, policy: GatePolicy): Decider {
   const version = policyVersion(policy);
-  return async (pull, evidenceRuns) => {
-    const { revisionId } = await store.syncRevision({
+  return async (pull, evidenceRuns, ctx: ReconcileContext = {}) => {
+    const guard = () => {
+      ctx.signal?.throwIfAborted();
+      ctx.assertCanPublish?.();
+    };
+
+    guard();
+    const { revisionId, eligibleSince } = await store.syncRevision({
       githubInstallationId: ref.githubInstallationId,
       accountLogin: ref.owner,
       githubRepoId: pull.baseRepoId,
@@ -35,17 +59,25 @@ export function ledgerDecider(store: GateLedger, ref: { githubInstallationId: nu
       baseSha: pull.baseSha,
       policyVersion: version,
     });
+
     // Oldest first, so a list read in one go never marks a run late.
-    const trusted = evidenceRuns
-      .filter((run) => run.headSha === pull.headSha && isTrusted(run, policy.requiredCiChecks))
+    const runs = evidenceRuns
+      .filter((run) => run.headSha === pull.headSha && isTrusted(run, policy.requiredCiChecks) && eligible(run, eligibleSince))
       .sort((a, b) => a.id - b.id);
-    for (const run of trusted) {
+    for (const run of runs) {
+      guard();
       await store.recordCiRun(revisionId, { source: run.name, producerAppId: run.producerAppId!, checkRunId: run.id, status: ciStatus(run) });
     }
-    const evidence = await store.listEvidence(revisionId);
-    const signedOff = policy.humanSignoff ? await store.hasSignoff(revisionId) : false;
-    const result = evaluateGate({ policy, evidence, signedOff });
-    await store.recordDecision(revisionId, result);
-    return { kind: result.decision, summary: result.reasons.join("\n") };
+
+    for (let tries = 1; ; tries++) {
+      guard();
+      const snap = await store.snapshot(revisionId);
+      const result = evaluateGate({ policy, evidence: snap.evidence, signedOff: policy.humanSignoff && snap.signedOff });
+      guard();
+      const written = await store.recordDecision(revisionId, snap.version, result);
+      if (written !== "stale") return { kind: result.decision, summary: result.reasons.join("\n") };
+      // The ledger changed since the snapshot (or another run moved the PR on): evaluate again, never write the old verdict.
+      if (tries >= MAX_DECISION_TRIES) throw new Error(`gate evaluation of revision ${revisionId} kept going stale; will retry`);
+    }
   };
 }

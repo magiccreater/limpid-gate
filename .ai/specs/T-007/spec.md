@@ -69,6 +69,10 @@ before feature freeze (2027-01-09).
 - FR-008: Every evaluation that changes the revision's decision MUST append a `gate_decisions` row; identical re-evaluations MUST NOT.
 - FR-009: The new functions MUST NOT be callable by `anon` or `authenticated`; existing RLS and append-only rules MUST still hold.
 - FR-010: The evaluator MUST be pure (no I/O, no clock).
+- FR-011: A CI check MUST be identified by (producer app id, name): attempts, lateness and requirements are per producer, and a CI attempt without a producer MUST be refused. (Codex review of #15)
+- FR-012: Only the PR's first revision for a head MAY take CI runs that already exist on that head. A later revision for the same head (base or policy changed) MUST count only runs that started at or after it was created, and none with an unknown start. (Codex review of #15)
+- FR-013: A decision MUST be appended only if the revision is the PR's current one and nothing on the PR's ledger changed since the snapshot it was evaluated from; otherwise the evaluation MUST be redone and its old result never written or published. (Codex review of #15)
+- FR-014: A worker past its job deadline MUST NOT write to the ledger: the deadline guard runs before syncing the revision, before each evidence write and before the decision. (Review of #15)
 
 ## Acceptance criteria
 - AC-001 (test 2, FR-001/005): after a passing CI run on head A, a push to head B gives a new revision. The gate is pending with no evidence, then follows only B's runs.
@@ -80,6 +84,9 @@ before feature freeze (2027-01-09).
 - AC-007 (FR-008): re-evaluating with no change appends no decision; a change appends exactly one.
 - AC-008 (FR-009): `anon` and `authenticated` can't execute any new function, and can't write `evidence` or `gate_decisions`.
 - AC-009 (FR-007): an untrusted check with the same name, or a run on another SHA, is not recorded.
+- AC-010 (FR-011): two required `verify` checks from different apps: one passing with the other missing is pending; the other failing with a newer pass from the first is fail; in Postgres one app's run can't mark the other's late, and a CI row without a producer is refused.
+- AC-011 (FR-013): a snapshot read before a newer failure can't append its pass (stale); the decider re-reads and records the failure; a revision that is no longer current can't append.
+- AC-012 (FR-014): with the deadline already passed, reconcile writes no revision, evidence or decision; passing it part-way stops the writes after it.
 
 ## Non-functional
 - Latency: a reconcile adds two to four ledger round trips. The webhook still answers within 8 s (T-006). Re-measure push-to-pending with `scripts/t004/prove-enforcement.mjs` after deploy.
@@ -120,8 +127,10 @@ Converged 2026-12-14 (Claude).
   - recording runs on another commit;
   - using the last-seen attempt instead of the highest;
   - ignoring failures.
+- Mutation check (Codex review round): dropping the producer from the stream key fails AC-010. Ignoring eligibility fails the base-change and policy-change tests. Accepting stale snapshots fails both AC-011 tests. Removing the write guard fails AC-012.
 - Not mutation-checked: removing the PR-row lock in SQL. Re-applying a changed migration needs a fresh local database. AC-006 runs 8 concurrent starts against the real lock.
 - Existing tests changed (fixtures only, no assertions):
   - the fake PRs gain `baseSha`/`baseRepoId`;
   - the two-repo test gives its second repo its own GitHub id, since the ledger keys repos by id;
-  - the T-006 integration runner gets the store.
+  - the T-006 integration runner gets the store;
+  - two T-005 evidence fixtures in `ledger.integration.test.ts` gain `producer_app_id: 15368`, so they keep testing the duplicate and the foreign key instead of the new rule that CI rows need a producer.
