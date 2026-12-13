@@ -111,7 +111,37 @@ export interface GateLedger {
   recordDecision(revisionId: number, version: number, result: GateResult): Promise<DecisionWrite>;
 }
 
-export interface LedgerStore extends GateLedger {
+/** A leased "scan and review revision R" job, with what its runner needs to fetch the diff (T-008b). */
+export interface ReviewJob {
+  id: number;
+  revisionId: number;
+  attempts: number;
+  leaseToken: string;
+  leaseUntil: Date;
+  /** The ledger's installation row id (budget key). */
+  installationId: number;
+  githubInstallationId: number;
+  owner: string;
+  repo: string;
+  prNumber: number;
+  headSha: string;
+  baseSha: string;
+}
+
+/** The review queue and the daily review budget (T-008b). */
+export interface ReviewQueue {
+  /** Queues a review of the revision (at most one job per revision, ever); returns the job id. */
+  enqueueReview(revisionId: number): Promise<number>;
+  takeReviewJobs(now: Date, leaseUntil: Date, limit: number): Promise<ReviewJob[]>;
+  /** Records the outcome only if the caller still holds the lease. */
+  finishReviewJob(job: ReviewJob, attempts: number, outcome: JobOutcome): Promise<"done" | "retry" | "dead" | "lost">;
+  /** Reserves `amountUsd` of the installation's spend on `day` (YYYY-MM-DD) if it stays within `capUsd`. */
+  reserveReviewBudget(installationId: number, day: string, amountUsd: number, capUsd: number): Promise<boolean>;
+  /** Releases a reservation and records the actual cost. */
+  settleReviewSpend(installationId: number, day: string, reservedUsd: number, actualUsd: number): Promise<void>;
+}
+
+export interface LedgerStore extends GateLedger, ReviewQueue {
   claimDelivery(deliveryId: string, event: string): Promise<DeliveryClaim>;
   /** Never downgrades a processed delivery to failed. */
   finishDelivery(deliveryId: string, result: { ok: true } | { ok: false; error: string }): Promise<void>;
@@ -295,6 +325,85 @@ export class MemoryLedgerStore implements LedgerStore {
     if (last && last.decision === result.decision && JSON.stringify(last.reasons) === JSON.stringify(result.reasons)) return "unchanged";
     this.decisions.push({ revisionId, decision: result.decision, reasons: [...result.reasons] });
     return "appended";
+  }
+
+  reviewJobs: { id: number; revisionId: number; status: "pending" | "done" | "dead"; attempts: number; nextAttemptAt: Date; leaseUntil: Date | null; leaseToken: string | null; lastError: string | null }[] = [];
+  spend = new Map<string, { costUsd: number; reservedUsd: number; reviews: number }>();
+  /** The installation row id per GitHub installation id, as Postgres assigns them. */
+  private installationIds = new Map<number, number>();
+
+  async enqueueReview(revisionId: number) {
+    const existing = this.reviewJobs.find((j) => j.revisionId === revisionId);
+    if (existing) return existing.id;
+    const id = this.nextRow++;
+    this.reviewJobs.push({ id, revisionId, status: "pending", attempts: 0, nextAttemptAt: new Date(0), leaseUntil: null, leaseToken: null, lastError: null });
+    return id;
+  }
+
+  async takeReviewJobs(now: Date, leaseUntil: Date, limit: number): Promise<ReviewJob[]> {
+    const due = this.reviewJobs
+      .filter((j) => j.status === "pending" && j.nextAttemptAt <= now && (!j.leaseUntil || j.leaseUntil <= now))
+      .sort((a, b) => a.id - b.id)
+      .slice(0, limit);
+    return due.map((j) => {
+      j.leaseUntil = leaseUntil;
+      j.leaseToken = randomUUID();
+      const rev = this.revisions.find((r) => r.id === j.revisionId)!;
+      if (!this.installationIds.has(rev.githubInstallationId)) this.installationIds.set(rev.githubInstallationId, this.installationIds.size + 1);
+      const [owner, repo] = rev.fullName.split("/");
+      return {
+        id: j.id,
+        revisionId: j.revisionId,
+        attempts: j.attempts,
+        leaseToken: j.leaseToken,
+        leaseUntil,
+        installationId: this.installationIds.get(rev.githubInstallationId)!,
+        githubInstallationId: rev.githubInstallationId,
+        owner,
+        repo,
+        prNumber: rev.prNumber,
+        headSha: rev.headSha,
+        baseSha: rev.baseSha,
+      };
+    });
+  }
+
+  async finishReviewJob(job: ReviewJob, attempts: number, outcome: JobOutcome) {
+    const j = this.reviewJobs.find((x) => x.id === job.id);
+    if (!j || j.status !== "pending" || j.leaseToken !== job.leaseToken) return "lost" as const;
+    j.leaseUntil = null;
+    j.leaseToken = null;
+    j.attempts = attempts;
+    if (outcome === "done") {
+      j.status = "done";
+      j.lastError = null;
+      return "done" as const;
+    }
+    if ("dead" in outcome) {
+      j.status = "dead";
+      j.lastError = clip(outcome.dead);
+      return "dead" as const;
+    }
+    j.nextAttemptAt = outcome.retryAt;
+    j.lastError = clip(outcome.error);
+    return "retry" as const;
+  }
+
+  async reserveReviewBudget(installationId: number, day: string, amountUsd: number, capUsd: number) {
+    const key = `${installationId}:${day}`;
+    const s = this.spend.get(key) ?? { costUsd: 0, reservedUsd: 0, reviews: 0 };
+    this.spend.set(key, s);
+    if (s.costUsd + s.reservedUsd + amountUsd > capUsd) return false;
+    s.reservedUsd += amountUsd;
+    return true;
+  }
+
+  async settleReviewSpend(installationId: number, day: string, reservedUsd: number, actualUsd: number) {
+    const s = this.spend.get(`${installationId}:${day}`);
+    if (!s) return;
+    s.reservedUsd = Math.max(s.reservedUsd - reservedUsd, 0);
+    s.costUsd += actualUsd;
+    s.reviews += 1;
   }
 
   async claimDelivery(deliveryId: string, event: string): Promise<DeliveryClaim> {
@@ -567,5 +676,59 @@ export class PostgresLedgerStore implements LedgerStore {
     });
     check(error, "record decision");
     return data as DecisionWrite;
+  }
+
+  async enqueueReview(revisionId: number) {
+    const { data, error } = await this.db.rpc("limpid_enqueue_review", { p_revision: revisionId });
+    check(error, "enqueue review");
+    return Number(data);
+  }
+
+  async takeReviewJobs(now: Date, leaseUntil: Date, limit: number): Promise<ReviewJob[]> {
+    const { data, error } = await this.db.rpc("limpid_take_review_jobs", { p_now: now.toISOString(), p_lease_until: leaseUntil.toISOString(), p_limit: limit });
+    check(error, "take review jobs");
+    return ((data ?? []) as Record<string, unknown>[])
+      .map((r) => {
+        const [owner, repo] = String(r.full_name).split("/");
+        return {
+          id: Number(r.id),
+          revisionId: Number(r.revision_id),
+          attempts: Number(r.attempts),
+          leaseToken: r.lease_token as string,
+          leaseUntil,
+          installationId: Number(r.installation_id),
+          githubInstallationId: Number(r.github_installation_id),
+          owner,
+          repo,
+          prNumber: Number(r.pr_number),
+          headSha: r.head_sha as string,
+          baseSha: r.base_sha as string,
+        };
+      })
+      .sort((a, b) => a.id - b.id);
+  }
+
+  async finishReviewJob(job: ReviewJob, attempts: number, outcome: JobOutcome) {
+    const { data, error } = await this.db.rpc("limpid_finish_review_job", {
+      p_id: job.id,
+      p_token: job.leaseToken,
+      p_attempts: attempts,
+      p_outcome: outcome === "done" ? "done" : "dead" in outcome ? "dead" : "retry",
+      p_retry_at: outcome !== "done" && "retryAt" in outcome ? outcome.retryAt.toISOString() : null,
+      p_error: outcome === "done" ? null : clip("dead" in outcome ? outcome.dead : outcome.error),
+    });
+    check(error, "finish review job");
+    return data as "done" | "retry" | "dead" | "lost";
+  }
+
+  async reserveReviewBudget(installationId: number, day: string, amountUsd: number, capUsd: number) {
+    const { data, error } = await this.db.rpc("limpid_reserve_review_budget", { p_installation: installationId, p_day: day, p_amount: amountUsd, p_cap: capUsd });
+    check(error, "reserve review budget");
+    return Boolean(data);
+  }
+
+  async settleReviewSpend(installationId: number, day: string, reservedUsd: number, actualUsd: number) {
+    const { error } = await this.db.rpc("limpid_settle_review_spend", { p_installation: installationId, p_day: day, p_reserved: reservedUsd, p_actual: actualUsd });
+    check(error, "settle review spend");
   }
 }

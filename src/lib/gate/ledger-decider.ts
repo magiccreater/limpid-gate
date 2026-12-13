@@ -17,9 +17,9 @@
  * now) must not write: the context's guard runs before every ledger write.
  */
 import type { EvidenceStatus, GatePolicy } from "../contracts";
-import type { GateLedger } from "../ledger/store";
+import type { GateLedger, ReviewQueue } from "../ledger/store";
 import { evaluateGate } from "./evaluate";
-import { policyVersion } from "./policy";
+import { needsReview, policyVersion } from "./policy";
 import type { Decider, ReconcileContext } from "./reconcile";
 import { isTrusted, type ObservedCheckRun } from "./spike";
 
@@ -40,7 +40,11 @@ export function eligible(run: Pick<ObservedCheckRun, "startedAt">, eligibleSince
   return Number.isFinite(started) && started >= eligibleSince.getTime();
 }
 
-export function ledgerDecider(store: GateLedger, ref: { githubInstallationId: number; owner: string; repo: string }, policy: GatePolicy): Decider {
+export function ledgerDecider(
+  store: GateLedger & Partial<Pick<ReviewQueue, "enqueueReview">>,
+  ref: { githubInstallationId: number; owner: string; repo: string },
+  policy: GatePolicy,
+): Decider {
   const version = policyVersion(policy);
   return async (pull, evidenceRuns, ctx: ReconcileContext = {}) => {
     const guard = () => {
@@ -59,6 +63,13 @@ export function ledgerDecider(store: GateLedger, ref: { githubInstallationId: nu
       baseSha: pull.baseSha,
       policyVersion: version,
     });
+
+    // The scan and model reviews run as a review job (T-008b); queueing is idempotent per revision.
+    if (needsReview(policy)) {
+      if (!store.enqueueReview) throw new Error("this policy needs reviews, but the ledger has no review queue");
+      guard();
+      await store.enqueueReview(revisionId);
+    }
 
     // Oldest first, so a list read in one go never marks a run late.
     const runs = evidenceRuns

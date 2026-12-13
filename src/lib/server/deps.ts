@@ -5,10 +5,45 @@
  */
 import { createClient } from "@aws-amplifygen3/backend-client-js";
 import { fromNodeProviderChain } from "@aws-sdk/credential-providers";
-import { getPull, installationToken, listCheckRuns, openPullsForCommit, publishGateCheck, readAppConfig } from "../github/app";
+import { compareDiff, getPull, installationToken, listCheckRuns, openPullsForCommit, publishGateCheck, readAppConfig } from "../github/app";
 import type { RepoGitHub, WebhookDeps } from "../github/webhook-handler";
 import { parseTrustedChecks } from "../gate/spike";
 import { PostgresLedgerStore } from "../ledger/store";
+import { parseReviewerIds, resolveReviewers } from "../review/allowlist";
+import { parsePriceTable } from "../review/cost";
+import type { ReviewConfig } from "../review/jobs";
+
+/** Default daily model-review budget per installation, in USD, when LIMPID_REVIEW_DAILY_CAP_USD is unset. */
+export const DEFAULT_REVIEW_DAILY_CAP_USD = 1;
+
+/**
+ * Review configuration from the environment (T-008b). With LIMPID_REVIEWER_MODELS unset there are no
+ * reviewers and the gate behaves as before. The Bedrock model client arrives in T-008c; until then a
+ * configured review records an error, so the gate stays closed rather than passing unreviewed.
+ */
+export function reviewConfig(env: Record<string, string | undefined> = process.env): ReviewConfig {
+  const prices = parsePriceTable(env.LIMPID_MODEL_PRICES);
+  const reviewers = resolveReviewers(parseReviewerIds(env.LIMPID_REVIEWER_MODELS), prices);
+  const cap = env.LIMPID_REVIEW_DAILY_CAP_USD === undefined ? DEFAULT_REVIEW_DAILY_CAP_USD : Number(env.LIMPID_REVIEW_DAILY_CAP_USD);
+  if (!Number.isFinite(cap) || cap < 0) throw new Error("LIMPID_REVIEW_DAILY_CAP_USD must be a non-negative number");
+  return { reviewers, prices, dailyCapUsd: cap };
+}
+
+/** Start this app's jobs route and stop waiting once the request is on its way. */
+async function kickDrain(origin: string): Promise<void> {
+  const secret = process.env.LIMPID_DRAIN_SECRET;
+  if (!secret) return;
+  try {
+    await fetch(`${origin}/api/internal/jobs/drain`, {
+      method: "POST",
+      headers: { "x-limpid-drain-secret": secret },
+      cache: "no-store",
+      signal: AbortSignal.timeout(1_500),
+    });
+  } catch {
+    // Expected: we abort long before the drain answers; it keeps running in its own request.
+  }
+}
 
 let store: PostgresLedgerStore | null = null;
 
@@ -50,6 +85,7 @@ function repoGitHub(token: string, owner: string, repo: string): RepoGitHub {
       return { runs, complete: list.complete, totalCount: list.totalCount };
     },
     openPullsForCommit: (sha, signal) => openPullsForCommit(token, owner, repo, sha, signal),
+    compareDiff: (base, head, signal) => compareDiff(token, owner, repo, base, head, signal),
     async publish(sha, verdict, signal) {
       await publishGateCheck(token, {
         owner,
@@ -71,6 +107,8 @@ export function webhookDeps(): WebhookDeps {
     trusted: parseTrustedChecks(process.env.LIMPID_TRUSTED_CHECKS),
     ourAppId: Number(config.appId),
     store: ledgerStore(),
+    reviews: reviewConfig(),
+    kickDrain,
     async github(githubInstallationId, owner, repo, signal) {
       if (!tokens.has(githubInstallationId)) {
         const token = installationToken(config, githubInstallationId, signal);

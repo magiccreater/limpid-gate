@@ -49,3 +49,19 @@ export function policyVersion(policy: GatePolicy): string {
 export function policyFromTrusted(trusted: GatePolicy["requiredCiChecks"]): GatePolicy {
   return { ...defaultPolicy({}), requiredCiChecks: trusted };
 }
+
+/**
+ * The webhook's policy once reviewers are configured (T-008b): the trusted CI checks, the secret scan
+ * blocking, risky patterns shown as warnings, and one passing review per configured reviewer family.
+ * With no reviewers it is `policyFromTrusted`, so nothing changes until LIMPID_REVIEWER_MODELS is set.
+ */
+export function policyFromConfig(trusted: GatePolicy["requiredCiChecks"], reviewerCount: number): GatePolicy {
+  const base = policyFromTrusted(trusted);
+  if (reviewerCount <= 0) return base;
+  return { ...base, secretScan: "block", patternScan: "warn", minModelFamilies: reviewerCount };
+}
+
+/** Whether a revision under this policy needs the scanner or model reviewers to run. */
+export function needsReview(policy: GatePolicy): boolean {
+  return policy.secretScan !== "off" || policy.patternScan !== "off" || policy.minModelFamilies > 0;
+}
