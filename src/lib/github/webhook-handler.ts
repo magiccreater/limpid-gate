@@ -16,7 +16,7 @@
  *    with backoff by the drain endpoint as well.
  */
 import type { LedgerStore, PrRef } from "../ledger/store";
-import { runReconcileJobs, WEBHOOK_BUDGET_MS, type JobRunner } from "../gate/jobs";
+import { beforeDeadline, runReconcileJobs, JobDeadlineError, WEBHOOK_BUDGET_MS, WEBHOOK_FINISH_RESERVE_MS, type JobRunner } from "../gate/jobs";
 import { reconcileGate, type GateGitHub } from "../gate/reconcile";
 import { isTrusted, type TrustedCheck } from "../gate/spike";
 import { verifyWebhookSignature } from "./signature";
@@ -31,7 +31,8 @@ export interface WebhookDeps {
   trusted: TrustedCheck[];
   ourAppId: number;
   store: LedgerStore;
-  github(githubInstallationId: number, owner: string, repo: string): Promise<RepoGitHub>;
+  /** May fetch an installation token; `signal` cancels that call. */
+  github(githubInstallationId: number, owner: string, repo: string, signal?: AbortSignal): Promise<RepoGitHub>;
   now?: () => Date;
   log?: (event: Record<string, unknown>) => void;
 }
@@ -43,7 +44,7 @@ const CHECK_ACTIONS = ["created", "completed", "rerequested"];
 export function jobRunner(deps: Pick<WebhookDeps, "github" | "trusted" | "ourAppId">): JobRunner {
   return {
     async run(job, ctx) {
-      const gh = await deps.github(job.githubInstallationId, job.owner, job.repo);
+      const gh = await deps.github(job.githubInstallationId, job.owner, job.repo, ctx.signal);
       const result = await reconcileGate(gh, job.prNumber, deps.trusted, deps.ourAppId, undefined, ctx);
       if (!result.converged) throw new Error(`reconcile of PR #${job.prNumber} did not converge after ${result.published} publishes`);
     },
@@ -60,7 +61,12 @@ interface WebhookPayload {
 }
 
 /** The PRs this event may affect, or the reason it is ignored. */
-async function affectedPrs(deps: WebhookDeps, eventName: string | null, payload: WebhookPayload): Promise<{ prs: PrRef[] } | { ignored: string }> {
+async function affectedPrs(
+  deps: WebhookDeps,
+  eventName: string | null,
+  payload: WebhookPayload,
+  signal: AbortSignal,
+): Promise<{ prs: PrRef[] } | { ignored: string }> {
   const installationId = payload.installation?.id;
   const repository = payload.repository;
   if (!installationId || !repository) return { ignored: "no installation or repository" };
@@ -82,7 +88,7 @@ async function affectedPrs(deps: WebhookDeps, eventName: string | null, payload:
       return { ignored: "not a trusted check event" };
     }
     let numbers = (run.pull_requests ?? []).map((p) => p.number);
-    if (numbers.length === 0) numbers = await (await deps.github(installationId, owner, repo)).openPullsForCommit(run.head_sha);
+    if (numbers.length === 0) numbers = await (await deps.github(installationId, owner, repo, signal)).openPullsForCommit(run.head_sha, signal);
     return { prs: numbers.map(ref) };
   }
   return { ignored: eventName ?? "no event" };
@@ -125,11 +131,39 @@ async function settleJobs(deps: WebhookDeps, ids: number[], deadline: number, no
   return { open: [...open], covered, ...failed };
 }
 
+/**
+ * Answers within WEBHOOK_BUDGET_MS of the request's arrival, whatever hangs:
+ * every ledger and GitHub await is bounded by one deadline, GitHub calls are
+ * cancelled at it, and the last WEBHOOK_FINISH_RESERVE_MS is kept for
+ * recording the outcome. Work cut off by the deadline answers 500, so GitHub
+ * can redeliver and the drain retries the queued job.
+ */
 export async function handleWebhook(request: Request, deps: WebhookDeps): Promise<Response> {
   const now = deps.now ?? (() => new Date());
-  const deadline = now().getTime() + WEBHOOK_BUDGET_MS;
+  const hardDeadline = now().getTime() + WEBHOOK_BUDGET_MS;
+  const deadline = hardDeadline - WEBHOOK_FINISH_RESERVE_MS;
+  const controller = new AbortController();
+  const abortTimer = setTimeout(
+    () => controller.abort(new JobDeadlineError("webhook budget spent")),
+    Math.max(0, deadline - now().getTime()),
+  );
+  try {
+    return await processWebhook(request, deps, { now, deadline, hardDeadline, signal: controller.signal });
+  } finally {
+    clearTimeout(abortTimer);
+    controller.abort(new JobDeadlineError("webhook answered"));
+  }
+}
+
+async function processWebhook(
+  request: Request,
+  deps: WebhookDeps,
+  limits: { now: () => Date; deadline: number; hardDeadline: number; signal: AbortSignal },
+): Promise<Response> {
+  const { now, deadline, hardDeadline, signal } = limits;
+  const bounded = <T>(work: Promise<T>, what: string, until = deadline) => beforeDeadline(work, until, what, now);
   const log = deps.log ?? ((e) => console.log(JSON.stringify({ source: "github-webhook", ...e })));
-  const rawBody = await request.text();
+  const rawBody = await bounded(request.text(), "read request body");
   if (!verifyWebhookSignature(deps.secret, rawBody, request.headers.get("x-hub-signature-256"))) {
     return Response.json({ error: "invalid signature" }, { status: 401 });
   }
@@ -146,7 +180,7 @@ export async function handleWebhook(request: Request, deps: WebhookDeps): Promis
 
   let claim;
   try {
-    claim = await deps.store.claimDelivery(delivery, eventName ?? "unknown");
+    claim = await bounded(deps.store.claimDelivery(delivery, eventName ?? "unknown"), "claim delivery");
   } catch (e) {
     log({ delivery, eventName, stage: "claim", error: e instanceof Error ? e.message : String(e) });
     return Response.json({ error: "ledger unavailable; GitHub can redeliver this delivery" }, { status: 500 });
@@ -158,13 +192,13 @@ export async function handleWebhook(request: Request, deps: WebhookDeps): Promis
 
   let body: Record<string, unknown>;
   try {
-    const affected = await affectedPrs(deps, eventName, payload);
+    const affected = await bounded(affectedPrs(deps, eventName, payload, signal), "find affected PRs");
     if ("ignored" in affected) {
       body = { ok: true, ignored: affected.ignored };
     } else {
       const ids: number[] = [];
-      for (const pr of affected.prs) ids.push(await deps.store.enqueueReconcile(pr));
-      const settled = await settleJobs(deps, ids, deadline, now);
+      for (const pr of affected.prs) ids.push(await bounded(deps.store.enqueueReconcile(pr), "enqueue reconcile"));
+      const settled = await bounded(settleJobs(deps, ids, deadline, now), "run reconcile jobs");
       // A job another delivery was running (a burst on one push) counts once a run after our event is done.
       if (settled.covered.length) log({ delivery, eventName, coveredByConcurrentRun: settled.covered });
       const unfinished = [...settled.retried, ...settled.dead, ...settled.open];
@@ -176,7 +210,7 @@ export async function handleWebhook(request: Request, deps: WebhookDeps): Promis
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);
     try {
-      await deps.store.finishDelivery(delivery, { ok: false, error });
+      await bounded(deps.store.finishDelivery(delivery, { ok: false, error }), "record failed delivery", hardDeadline);
     } catch (e2) {
       log({ delivery, eventName, stage: "finish-failed", error, finishError: e2 instanceof Error ? e2.message : String(e2) });
     }
@@ -185,7 +219,7 @@ export async function handleWebhook(request: Request, deps: WebhookDeps): Promis
   }
 
   try {
-    await deps.store.finishDelivery(delivery, { ok: true });
+    await bounded(deps.store.finishDelivery(delivery, { ok: true }), "record processed delivery", hardDeadline);
   } catch (e) {
     // The work is done; the delivery stays "received", so a redelivery just reconciles again.
     log({ delivery, eventName, stage: "finish-ok", error: e instanceof Error ? e.message : String(e) });

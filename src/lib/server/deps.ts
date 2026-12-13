@@ -68,8 +68,13 @@ export function webhookDeps(): WebhookDeps {
     trusted: parseTrustedChecks(process.env.LIMPID_TRUSTED_CHECKS),
     ourAppId: Number(config.appId),
     store: ledgerStore(),
-    async github(githubInstallationId, owner, repo) {
-      if (!tokens.has(githubInstallationId)) tokens.set(githubInstallationId, installationToken(config, githubInstallationId));
+    async github(githubInstallationId, owner, repo, signal) {
+      if (!tokens.has(githubInstallationId)) {
+        const token = installationToken(config, githubInstallationId, signal);
+        // Don't keep a failed or cancelled fetch: the next caller asks GitHub again.
+        token.catch(() => tokens.delete(githubInstallationId));
+        tokens.set(githubInstallationId, token);
+      }
       return repoGitHub(await tokens.get(githubInstallationId)!, owner, repo);
     },
   };

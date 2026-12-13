@@ -371,6 +371,82 @@ describe("handleWebhook (T-006)", () => {
     }
   });
 
+  describe("the whole request answers within its 8 s budget (Codex P1 on #10)", () => {
+    const emptyCheckRun = {
+      action: "completed",
+      installation: { id: INSTALL },
+      repository: repo,
+      check_run: { name: "verify", head_sha: A, app: { id: CI }, pull_requests: [] },
+    };
+    /** Never settles on its own; rejects once `signal` aborts, as a real fetch does. */
+    const hangUntilAborted = <T,>(signal?: AbortSignal) =>
+      new Promise<T>((_, reject) => signal?.addEventListener("abort", () => reject(signal.reason)));
+
+    async function answerTime(deps: WebhookDeps, req: Request) {
+      const start = Date.now();
+      let answeredAt: number | null = null;
+      const pending = handleWebhook(req, deps).then((r) => ((answeredAt = Date.now()), r));
+      await vi.advanceTimersByTimeAsync(WEBHOOK_BUDGET_MS);
+      expect(answeredAt).not.toBeNull(); // answered by the 8 s mark, not when the hang ends
+      return { res: await pending, ms: answeredAt! - start };
+    }
+
+    it("a commit-to-PR lookup that hangs is cancelled, and the delivery fails so GitHub can redeliver", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      try {
+        const { store, gh, deps } = setup();
+        let lookupSignal: AbortSignal | undefined;
+        deps.github = async () => ({
+          getPull: () => gh.getPull(),
+          listCheckRuns: (sha: string) => gh.listCheckRuns(sha),
+          publish: (sha: string, v: SpikeVerdict) => gh.publish(sha, v),
+          openPullsForCommit: (_sha: string, signal?: AbortSignal) => {
+            lookupSignal = signal;
+            return hangUntilAborted<number[]>(signal);
+          },
+        });
+        const { res, ms } = await answerTime(deps, delivery("lookup-1", "check_run", emptyCheckRun));
+        expect(res.status).toBe(500);
+        expect(ms).toBeLessThanOrEqual(WEBHOOK_BUDGET_MS);
+        expect(lookupSignal?.aborted).toBe(true);
+        expect(store.deliveries.get("lookup-1")).toMatchObject({ status: "failed" });
+        expect(gh.published).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("an installation-token fetch that hangs during PR discovery gets the request's signal and is cancelled", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      try {
+        const { store, deps } = setup();
+        let tokenSignal: AbortSignal | undefined;
+        deps.github = (_i, _o, _r, signal) => {
+          tokenSignal = signal;
+          return hangUntilAborted<RepoGitHub>(signal);
+        };
+        const { res } = await answerTime(deps, delivery("token-1", "check_run", emptyCheckRun));
+        expect(res.status).toBe(500);
+        expect(tokenSignal?.aborted).toBe(true);
+        expect(store.deliveries.get("token-1")).toMatchObject({ status: "failed" });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("a ledger call that hangs doesn't hold the answer either", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      try {
+        const { store, deps } = setup();
+        store.claimDelivery = () => new Promise(() => {}); // the database never answers
+        const { res } = await answerTime(deps, delivery("ledger-1", "pull_request", prOpened));
+        expect(res.status).toBe(500);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
   it("a closed PR's job finishes without publishing", async () => {
     const { store, gh, deps } = setup();
     gh.pull.state = "closed";

@@ -20,8 +20,10 @@ export const BASE_DELAY_MS = 5_000;
 export const LEASE_MS = 60_000;
 /** Inside a webhook (GitHub waits 10 s) and well under LEASE_MS for the drain endpoint. */
 export const DEFAULT_BUDGET_MS = 6_000;
-/** A webhook's whole budget, counted from when the request arrives. */
+/** A webhook's whole budget, counted from when the request arrives: it answers by then. */
 export const WEBHOOK_BUDGET_MS = 8_000;
+/** The last part of that budget, kept for recording the delivery's outcome and answering. */
+export const WEBHOOK_FINISH_RESERVE_MS = 1_000;
 /**
  * A job may start a publish only while its lease has at least this long left.
  * Each GitHub call is capped at GITHUB_CALL_TIMEOUT_MS (5 s, in github/app.ts),
@@ -34,6 +36,26 @@ export class JobDeadlineError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "JobDeadlineError";
+  }
+}
+
+/**
+ * Waits for `work` until `deadline` (epoch ms on the `now` clock), then rejects with
+ * JobDeadlineError. The work itself isn't cancelled (pass a signal for that); this
+ * only guarantees the caller stops waiting, e.g. on a ledger call that hangs.
+ */
+export async function beforeDeadline<T>(work: Promise<T>, deadline: number, what: string, now: () => Date = () => new Date()): Promise<T> {
+  work.catch(() => {}); // if the deadline wins, a later failure is expected and ignored
+  const remaining = deadline - now().getTime();
+  if (remaining <= 0) throw new JobDeadlineError(`${what}: no time left`);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new JobDeadlineError(`${what} did not finish within ${remaining} ms`)), remaining);
+  });
+  try {
+    return await Promise.race([work, expired]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 

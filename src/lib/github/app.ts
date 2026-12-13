@@ -65,10 +65,11 @@ export function readAppConfig(): GitHubAppConfig {
   return { appId, privateKeyPem: key.replace(/\\n/g, "\n") };
 }
 
-export async function installationToken(config: GitHubAppConfig, installationId: number): Promise<string> {
+export async function installationToken(config: GitHubAppConfig, installationId: number, signal?: AbortSignal): Promise<string> {
   const jwt = createAppJwt(config.appId, config.privateKeyPem);
   const result = await github<{ token: string }>(`/app/installations/${installationId}/access_tokens`, jwt, {
     method: "POST",
+    signal,
   });
   return result.token;
 }
