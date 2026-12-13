@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { detectAuthorFamilyHint } from "./author-hints";
 
 describe("detectAuthorFamilyHint", () => {
-  it("detects Co-Authored-By trailers for Claude, OpenAI Codex, and Gemini and marks them untrusted", () => {
+  it("detects Co-Authored-By trailers for Claude and OpenAI Codex and stores only the matched AI token", () => {
     const codex = detectAuthorFamilyHint({
       commits: [
         {
@@ -18,7 +18,7 @@ describe("detectAuthorFamilyHint", () => {
       {
         family: "openai",
         source: "co_authored_by",
-        matched: "Co-Authored-By: OpenAI Codex <codex@openai.com>",
+        matched: "codex@openai.com",
       },
     ]);
 
@@ -32,7 +32,13 @@ describe("detectAuthorFamilyHint", () => {
     });
     expect(claude.family).toBe("anthropic");
     expect(claude.trust).toBe("untrusted");
-    expect(claude.evidence[0]?.source).toBe("co_authored_by");
+    expect(claude.evidence).toEqual([
+      {
+        family: "anthropic",
+        source: "co_authored_by",
+        matched: "noreply@anthropic.com",
+      },
+    ]);
 
     const claudeShort = detectAuthorFamilyHint({
       commits: [
@@ -45,7 +51,7 @@ describe("detectAuthorFamilyHint", () => {
     expect(claudeShort.trust).toBe("untrusted");
   });
 
-  it("detects explicit model/agent commit trailers including Bedrock model IDs", () => {
+  it("detects explicit model/agent commit trailers including Bedrock model IDs and standalone o3", () => {
     const bedrockNova = detectAuthorFamilyHint({
       commits: [
         {
@@ -55,7 +61,13 @@ describe("detectAuthorFamilyHint", () => {
     });
     expect(bedrockNova.family).toBe("amazon-nova");
     expect(bedrockNova.trust).toBe("untrusted");
-    expect(bedrockNova.evidence[0]?.source).toBe("commit_trailer");
+    expect(bedrockNova.evidence).toEqual([
+      {
+        family: "amazon-nova",
+        source: "commit_trailer",
+        matched: "us.amazon.nova-pro-v1:0",
+      },
+    ]);
 
     const bareModel = detectAuthorFamilyHint({
       commits: [
@@ -66,6 +78,16 @@ describe("detectAuthorFamilyHint", () => {
     });
     expect(bareModel.family).toBe("google");
     expect(bareModel.trust).toBe("untrusted");
+
+    const standaloneO3 = detectAuthorFamilyHint({
+      commits: [
+        {
+          message: "fix: edge case\n\nModel: o3\n",
+        },
+      ],
+    });
+    expect(standaloneO3.family).toBe("openai");
+    expect(standaloneO3.trust).toBe("untrusted");
 
     const generatedBy = detectAuthorFamilyHint({
       commits: [
@@ -112,7 +134,7 @@ describe("detectAuthorFamilyHint", () => {
     expect(fromCommitter.trust).toBe("untrusted");
   });
 
-  it("detects explicit AI identities in commit author/committer name and email", () => {
+  it("detects explicit AI identities in commit author/committer email without storing human names", () => {
     const res = detectAuthorFamilyHint({
       commits: [
         {
@@ -128,7 +150,7 @@ describe("detectAuthorFamilyHint", () => {
       {
         family: "openai",
         source: "commit_author",
-        matched: "OpenAI Codex <codex@openai.com>",
+        matched: "codex@openai.com",
       },
     ]);
   });
@@ -148,45 +170,79 @@ describe("detectAuthorFamilyHint", () => {
     expect(res.evidence).toHaveLength(2);
   });
 
-  it("does not misclassify humans, corporate domains, non-AI bots, or multi-model harnesses", () => {
-    const humanClaude = detectAuthorFamilyHint({
-      prAuthorLogin: "cmartin",
-      commits: [
-        {
-          message: "fix: typo\n\nCo-Authored-By: Claude Martin <claude@acme.com>",
-          authorName: "Claude Martin",
-          authorEmail: "claude@acme.com",
-        },
-      ],
-    });
-    expect(humanClaude.family).toBeNull();
-    expect(humanClaude.families).toEqual([]);
-    expect(humanClaude.trust).toBe("untrusted");
+  it("does not misclassify human names, corporate domains, non-AI bots, multi-model harnesses, or prose trailers", () => {
+    // Regression tests from Claude's review of #16
+    const negativeCases = [
+      {
+        commits: [{ message: "fix: typo\n\nCo-Authored-By: Jane Doe <jane@anthropic.com>" }],
+      },
+      {
+        commits: [
+          {
+            message: "feat: add endpoint",
+            authorName: "Jane Doe",
+            authorEmail: "jane@openai.com",
+          },
+        ],
+      },
+      {
+        commits: [
+          {
+            message: "feat: update parser",
+            authorName: "Jean",
+            authorEmail: "jean@mistral.ai",
+          },
+        ],
+      },
+      {
+        commits: [{ message: "fix: config\n\nCo-Authored-By: Bob <bob@o3.io>" }],
+      },
+      {
+        commits: [{ message: "docs: readme\n\nCo-Authored-By: Grok Smith <grok@example.com>" }],
+      },
+      {
+        commits: [{ message: "chore: admin\n\nAgent: o3 visa paperwork" }],
+      },
+      {
+        prAuthorLogin: "cmartin",
+        commits: [
+          {
+            message: "fix: typo\n\nCo-Authored-By: Claude Martin <claude@acme.com>",
+            authorName: "Claude Martin",
+            authorEmail: "claude@acme.com",
+          },
+        ],
+      },
+      {
+        prAuthorLogin: "copilot-swe-agent[bot]",
+        commits: [
+          {
+            message: "feat: update config",
+            authorName: "Jane Doe",
+            authorEmail: "jane@google.com",
+            committerName: "GitHub",
+            committerEmail: "noreply@github.com",
+            committerLogin: "web-flow",
+          },
+          {
+            message: "chore: bump deps",
+            authorLogin: "dependabot[bot]",
+          },
+          {
+            message: "feat: copilot draft without model trailer",
+            authorLogin: "copilot-swe-agent[bot]",
+          },
+        ],
+      },
+    ];
 
-    const corporateHumans = detectAuthorFamilyHint({
-      commits: [
-        {
-          message: "feat: update config",
-          authorName: "Jane Doe",
-          authorEmail: "jane@google.com",
-          committerName: "GitHub",
-          committerEmail: "noreply@github.com",
-          committerLogin: "web-flow",
-        },
-        {
-          message: "chore: bump deps",
-          authorLogin: "dependabot[bot]",
-        },
-        {
-          message: "feat: copilot draft without model trailer",
-          authorLogin: "copilot-swe-agent[bot]",
-        },
-      ],
-      prAuthorLogin: "copilot-swe-agent[bot]",
-    });
-    expect(corporateHumans.family).toBeNull();
-    expect(corporateHumans.families).toEqual([]);
-    expect(corporateHumans.trust).toBe("untrusted");
+    for (const input of negativeCases) {
+      const res = detectAuthorFamilyHint(input);
+      expect(res.family).toBeNull();
+      expect(res.families).toEqual([]);
+      expect(res.evidence).toEqual([]);
+      expect(res.trust).toBe("untrusted");
+    }
   });
 
   it("ignores trailer-like prose in the commit subject or middle of the body", () => {
@@ -207,7 +263,7 @@ describe("detectAuthorFamilyHint", () => {
     expect(res.trust).toBe("untrusted");
   });
 
-  it("handles malformed, empty, and oversized commit messages safely without throwing", () => {
+  it("handles malformed, empty, oversized messages, and 300 commits with 60 KB trailer values safely and fast", () => {
     const empty = detectAuthorFamilyHint({});
     expect(empty).toEqual({
       family: null,
@@ -216,21 +272,34 @@ describe("detectAuthorFamilyHint", () => {
       evidence: [],
     });
 
-    const malformed = detectAuthorFamilyHint(null as unknown as Parameters<typeof detectAuthorFamilyHint>[0]);
+    const malformed = detectAuthorFamilyHint(
+      null as unknown as Parameters<typeof detectAuthorFamilyHint>[0],
+    );
     expect(malformed.family).toBeNull();
     expect(malformed.trust).toBe("untrusted");
 
     const hugeBody = "a".repeat(100_000);
-    const longValue = "x".repeat(300);
     const hugeCommit = detectAuthorFamilyHint({
       commits: [
         {
-          message: `feat: huge commit\n\n${hugeBody}\n\nModel: openai-gpt-5-${longValue}`,
+          message: `feat: huge commit\n\n${hugeBody}\n\nModel: gpt-5.5`,
         },
       ],
     });
     expect(hugeCommit.family).toBe("openai");
     expect(hugeCommit.trust).toBe("untrusted");
-    expect(hugeCommit.evidence[0]?.matched.length).toBeLessThanOrEqual(200);
+    expect(hugeCommit.evidence[0]?.matched).toBe("gpt-5.5");
+
+    // 300 commits each with a 60 KB trailer value must skip cleanly and finish fast.
+    const hugeTrailerValue = "x ".repeat(30_000);
+    const manyCommits = Array.from({ length: 300 }, () => ({
+      message: `feat: bulk\n\nModel: ${hugeTrailerValue}`,
+    }));
+    const start = Date.now();
+    const bulkRes = detectAuthorFamilyHint({ commits: manyCommits });
+    const elapsedMs = Date.now() - start;
+    expect(bulkRes.family).toBeNull();
+    expect(bulkRes.trust).toBe("untrusted");
+    expect(elapsedMs).toBeLessThan(500);
   });
 });

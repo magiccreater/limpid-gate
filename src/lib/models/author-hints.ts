@@ -9,6 +9,8 @@ import type {
 import { modelFamilyOf } from "./registry";
 
 const MAX_MESSAGE_CHARS = 64 * 1024;
+const MAX_TRAILER_VALUE_CHARS = 1024;
+const MAX_TOKENS_PER_VALUE = 32;
 const MAX_MATCHED_CHARS = 200;
 
 /**
@@ -36,9 +38,9 @@ const SINGLE_FAMILY_BOT_LOGINS: Readonly<Record<string, ModelFamily>> = {
 
 /**
  * Explicit AI agent email addresses used in git author/committer or
- * Co-Authored-By trailers. Generic corporate domains (e.g. @google.com,
- * @amazon.com, @meta.com) are intentionally excluded so human engineers are
- * never misclassified.
+ * Co-Authored-By trailers. Generic corporate domains (e.g. @anthropic.com,
+ * @openai.com, @mistral.ai, @google.com, @amazon.com, @meta.com) are
+ * intentionally excluded so human engineers are never misclassified.
  */
 const SINGLE_FAMILY_EMAILS: Readonly<Record<string, ModelFamily>> = {
   "noreply@anthropic.com": "anthropic",
@@ -73,23 +75,22 @@ interface TextFamilyRule {
 }
 
 /**
- * Explicit model/agent text patterns used inside trailer values and AI author
- * identities. All regexes are bounded, linear-time, and word-delimited.
- *
- * `strictIdentity` rules avoid false positives on human names (e.g. a human
- * named "Claude Martin <claude@acme.com>") by requiring an explicit AI model
- * qualifier, provider name, or known agent email/bot login. Explicit model
- * trailers (`Model:`, `AI-Model:`, `Agent:`, etc.) also accept bare model
- * names like `Model: claude` or `Agent: gemini`.
+ * Explicit versioned/tiered model names safe to match inside identity fields
+ * (`Co-Authored-By` and commit author/committer). Bare provider names and short
+ * model tokens (`anthropic`, `openai`, `codex`, `mistral`, `xai`, `grok`,
+ * `o1`/`o3`/`o4`, `deepseek`, `qwen`) are intentionally excluded here so human
+ * names and corporate email domains (e.g. `jane@anthropic.com`,
+ * `jean@mistral.ai`, `Grok Smith <grok@example.com>`, `bob@o3.io`) are never
+ * misclassified.
  */
-const STRICT_TEXT_FAMILY_RULES: readonly TextFamilyRule[] = [
+const IDENTITY_MODEL_RULES: readonly TextFamilyRule[] = [
   {
     family: "anthropic",
-    pattern: /\b(?:claude[-_\s./](?:opus|sonnet|haiku|code|\d)|anthropic)\b/i,
+    pattern: /\bclaude[-_\s./](?:opus|sonnet|haiku|code|\d(?:\.\d+)?)\b/i,
   },
   {
     family: "openai",
-    pattern: /\b(?:openai|codex|chatgpt|gpt-[345](?:\.\d+)?|o[134](?:-mini|-pro|-preview)?)\b/i,
+    pattern: /\b(?:gpt-[345](?:\.\d+)?|o[134]-(?:mini|pro|preview))\b/i,
   },
   {
     family: "amazon-nova",
@@ -97,23 +98,23 @@ const STRICT_TEXT_FAMILY_RULES: readonly TextFamilyRule[] = [
   },
   {
     family: "google",
-    pattern: /\b(?:gemini[-_\s./](?:pro|flash|ultra|code|assist|\d)|google[-_\s]labs[-_\s]jules)\b/i,
+    pattern: /\b(?:gemini[-_\s./](?:pro|flash|ultra|code|assist|\d(?:\.\d+)?)|google[-_\s]labs[-_\s]jules)\b/i,
   },
   {
     family: "mistral",
-    pattern: /\b(?:mistral|mixtral|codestral|devstral|pixtral)\b/i,
+    pattern: /\b(?:mistral[-_\s](?:large|medium|small|nemo|codestral|\d)|mixtral[-_\s]\d|codestral|devstral|pixtral)\b/i,
   },
   {
     family: "deepseek",
-    pattern: /\bdeepseek\b/i,
+    pattern: /\bdeepseek[-_\s](?:r\d|v\d|coder|chat)\b/i,
   },
   {
     family: "qwen",
-    pattern: /\bqwen(?:[-_\s]?\d)?\b/i,
+    pattern: /\bqwen[-_\s]?\d(?:\.\d)?\b/i,
   },
   {
     family: "moonshot",
-    pattern: /\b(?:moonshot(?:ai)?|kimi[-_\s]k\d)\b/i,
+    pattern: /\bkimi[-_\s]k\d\b/i,
   },
   {
     family: "meta-llama",
@@ -121,20 +122,60 @@ const STRICT_TEXT_FAMILY_RULES: readonly TextFamilyRule[] = [
   },
   {
     family: "xai",
-    pattern: /\b(?:grok(?:[-_\s]?\d)?|xai)\b/i,
+    pattern: /\bgrok[-_\s]\d(?:\.\d)?\b/i,
   },
 ];
 
+/**
+ * Additional bare model/provider tokens accepted ONLY in explicit model/agent
+ * trailers (`Model:`, `AI-Model:`, `Generated-By:`, etc.), never in human
+ * identity fields. Short `o1`/`o3`/`o4` tokens are matched only when they are
+ * the entire trailer value so prose like `Agent: o3 visa paperwork` does not
+ * false-positive.
+ */
 const MODEL_TRAILER_EXTRA_RULES: readonly TextFamilyRule[] = [
   {
     family: "anthropic",
-    pattern: /\bclaude\b/i,
+    pattern: /\b(?:claude|anthropic)\b/i,
+  },
+  {
+    family: "openai",
+    pattern: /\b(?:openai|codex|chatgpt)\b/i,
+  },
+  {
+    family: "openai",
+    pattern: /^o[134]$/i,
   },
   {
     family: "google",
     pattern: /\bgemini\b/i,
   },
+  {
+    family: "mistral",
+    pattern: /\b(?:mistral|mixtral)\b/i,
+  },
+  {
+    family: "deepseek",
+    pattern: /\bdeepseek\b/i,
+  },
+  {
+    family: "qwen",
+    pattern: /\bqwen\b/i,
+  },
+  {
+    family: "moonshot",
+    pattern: /\bmoonshot(?:ai)?\b/i,
+  },
+  {
+    family: "xai",
+    pattern: /\b(?:grok|xai)\b/i,
+  },
 ];
+
+interface SignalMatch {
+  family: ModelFamily;
+  matched: string;
+}
 
 function sanitizeMatched(value: string): string {
   const cleaned = value.replace(/[\r\n\t]+/g, " ").trim();
@@ -155,57 +196,83 @@ function matchBotLogin(login: string | null | undefined): ModelFamily | null {
   return SINGLE_FAMILY_BOT_LOGINS[normalized] ?? null;
 }
 
-function matchTextSignals(text: string, allowBareModelNames: boolean): ModelFamily[] {
-  const found = new Set<ModelFamily>();
+/**
+ * Match signals in an identity or trailer value, returning only the matched
+ * token (email, bot login, Bedrock model ID, or explicit model phrase) so
+ * human names and unrelated text are never stored in `evidence.matched`.
+ */
+function matchTextSignals(text: string, isModelTrailer: boolean): SignalMatch[] {
   const trimmed = text.trim();
-  if (!trimmed) {
+  if (!trimmed || trimmed.length > MAX_TRAILER_VALUE_CHARS) {
     return [];
   }
 
-  // 1. Check if any whitespace/angle-bracket token is a known Bedrock model ID
-  //    or an explicit single-family agent email or bot login.
+  const results: SignalMatch[] = [];
+  const seenFamilies = new Set<ModelFamily>();
+
+  const add = (family: ModelFamily, matched: string): void => {
+    if (seenFamilies.has(family)) {
+      return;
+    }
+    seenFamilies.add(family);
+    results.push({ family, matched });
+  };
+
+  // 1. Exact token checks: known AI agent emails, single-family bot logins,
+  //    and canonical Bedrock model IDs via modelFamilyOf.
   const tokens = trimmed.split(/[\s<>(),;]+/);
-  for (const token of tokens) {
+  const limit = Math.min(tokens.length, MAX_TOKENS_PER_VALUE);
+  for (let i = 0; i < limit; i++) {
+    const token = tokens[i];
     if (!token) {
       continue;
     }
     const lower = token.toLowerCase();
     const emailFamily = SINGLE_FAMILY_EMAILS[lower];
     if (emailFamily) {
-      found.add(emailFamily);
+      add(emailFamily, lower);
       continue;
     }
     const botFamily = SINGLE_FAMILY_BOT_LOGINS[lower];
     if (botFamily) {
-      found.add(botFamily);
+      add(botFamily, lower);
       continue;
     }
     const bedrockFamily = modelFamilyOf(token);
     if (bedrockFamily) {
-      found.add(bedrockFamily);
+      add(bedrockFamily, token);
     }
   }
 
-  // 2. Match explicit model/agent names in the text.
-  for (const rule of STRICT_TEXT_FAMILY_RULES) {
-    if (rule.pattern.test(trimmed)) {
-      found.add(rule.family);
+  // 2. Explicit versioned/tiered model names (safe in both identities and trailers).
+  for (const rule of IDENTITY_MODEL_RULES) {
+    if (seenFamilies.has(rule.family)) {
+      continue;
+    }
+    const m = rule.pattern.exec(trimmed);
+    if (m) {
+      add(rule.family, m[0]);
     }
   }
-  if (allowBareModelNames) {
+
+  // 3. Bare model/provider names (explicit Model:/AI-Model:/Agent: trailers only).
+  if (isModelTrailer) {
     for (const rule of MODEL_TRAILER_EXTRA_RULES) {
-      if (rule.pattern.test(trimmed)) {
-        found.add(rule.family);
+      if (seenFamilies.has(rule.family)) {
+        continue;
+      }
+      const m = rule.pattern.exec(trimmed);
+      if (m) {
+        add(rule.family, m[0]);
       }
     }
   }
 
-  return Array.from(found).sort();
+  return results;
 }
 
 interface ParsedTrailer {
   key: string;
-  rawLine: string;
   value: string;
 }
 
@@ -215,8 +282,7 @@ const TRAILER_LINE_RE = /^([A-Za-z][A-Za-z0-9-]*):[ \t]+(.+)$/;
  * Extract trailing git trailers from the end of a commit message.
  * Only inspects contiguous `Key: Value` lines at the end of the message
  * (ignoring trailing blank lines), and never treats the subject line (line 0)
- * as a trailer. This avoids false positives from prose in the commit subject
- * or body while still handling commits that omit a blank line before trailers.
+ * as a trailer.
  */
 function extractTrailingTrailers(message: string): ParsedTrailer[] {
   if (typeof message !== "string" || !message) {
@@ -229,13 +295,11 @@ function extractTrailingTrailers(message: string): ParsedTrailer[] {
 
   const lines = bounded.split(/\r?\n/);
 
-  // Trim trailing empty/whitespace lines.
   let end = lines.length - 1;
   while (end >= 0 && lines[end].trim() === "") {
     end--;
   }
   if (end <= 0) {
-    // Line 0 is the commit subject, never a trailer.
     return [];
   }
 
@@ -243,7 +307,6 @@ function extractTrailingTrailers(message: string): ParsedTrailer[] {
   for (let i = end; i >= 1; i--) {
     const line = lines[i].trim();
     if (line === "") {
-      // Reached the blank line separating the trailer block from the body.
       break;
     }
     const match = TRAILER_LINE_RE.exec(line);
@@ -252,7 +315,6 @@ function extractTrailingTrailers(message: string): ParsedTrailer[] {
     }
     trailers.push({
       key: match[1].toLowerCase(),
-      rawLine: line,
       value: match[2].trim(),
     });
   }
@@ -315,7 +377,7 @@ export const detectAuthorFamilyHint: DetectAuthorFamilyHint = (
       }
     }
 
-    // 2b. Commit author & committer name/email identities
+    // 2b. Commit author & committer name/email identities (strictly AI identities only)
     const identityPairs: Array<[string | null | undefined, string | null | undefined]> = [
       [commit.authorName, commit.authorEmail],
       [commit.committerName, commit.committerEmail],
@@ -329,8 +391,8 @@ export const detectAuthorFamilyHint: DetectAuthorFamilyHint = (
         continue;
       }
       const identityText = parts.join(" ");
-      for (const fam of matchTextSignals(identityText, false)) {
-        record(fam, "commit_author", identityText);
+      for (const hit of matchTextSignals(identityText, false)) {
+        record(hit.family, "commit_author", hit.matched);
       }
     }
 
@@ -346,8 +408,8 @@ export const detectAuthorFamilyHint: DetectAuthorFamilyHint = (
       if (!source) {
         continue;
       }
-      for (const fam of matchTextSignals(trailer.value, source === "commit_trailer")) {
-        record(fam, source, trailer.rawLine);
+      for (const hit of matchTextSignals(trailer.value, source === "commit_trailer")) {
+        record(hit.family, source, hit.matched);
       }
     }
   }
