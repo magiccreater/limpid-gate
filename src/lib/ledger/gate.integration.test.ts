@@ -1,0 +1,164 @@
+/**
+ * T-007 on the LOCAL Amplify stack: revisions, server-numbered attempts and
+ * decisions in Postgres, and reconcile over that ledger.
+ *
+ *   LIMPID_DB_TESTS=1 LIMPID_BACKEND_URL=http://localhost:<port> npx vitest run src/lib/ledger
+ */
+import { randomBytes, randomInt } from "node:crypto";
+import { beforeAll, describe, expect, it } from "vitest";
+import { createClient } from "@aws-amplifygen3/backend-client-js";
+import { evaluateGate } from "../gate/evaluate";
+import { ledgerDecider } from "../gate/ledger-decider";
+import { policyFromTrusted } from "../gate/policy";
+import { GATE_CHECK_NAME, reconcileGate, type GateGitHub, type PullSnapshot } from "../gate/reconcile";
+import type { ObservedCheckRun, SpikeVerdict } from "../gate/spike";
+import { PostgresLedgerStore, type RevisionInput } from "./store";
+
+const RUN = process.env.LIMPID_DB_TESTS === "1";
+const URL_ = process.env.LIMPID_BACKEND_URL ?? "";
+const CI = 15368;
+const sha = () => randomBytes(20).toString("hex");
+const version = () => `sha256:${randomBytes(32).toString("hex")}`;
+
+function revisionInput(over: Partial<RevisionInput> = {}): RevisionInput {
+  const installation = randomInt(1, 2 ** 40);
+  return {
+    githubInstallationId: installation,
+    accountLogin: "acme",
+    githubRepoId: randomInt(1, 2 ** 40),
+    fullName: "acme/demo",
+    prNumber: 1,
+    headSha: sha(),
+    baseSha: sha(),
+    policyVersion: version(),
+    ...over,
+  };
+}
+
+class FakeGitHub implements GateGitHub {
+  nextId = randomInt(1_000, 1_000_000);
+  runs: ObservedCheckRun[] = [];
+  published: SpikeVerdict["kind"][] = [];
+  constructor(public pull: PullSnapshot) {}
+  ci(name: string, status: string, conclusion: string | null) {
+    this.runs.push({ id: this.nextId++, name, headSha: this.pull.headSha, status, conclusion, producerAppId: CI });
+  }
+  async getPull() {
+    return { ...this.pull };
+  }
+  async listCheckRuns(s: string) {
+    const runs = this.runs.filter((r) => r.headSha === s);
+    return { runs, complete: true, totalCount: runs.length };
+  }
+  async publish(s: string, verdict: SpikeVerdict) {
+    this.published.push(verdict.kind);
+    this.runs.push({ id: this.nextId++, name: GATE_CHECK_NAME, headSha: s, status: verdict.kind === "pending" ? "in_progress" : "completed", conclusion: verdict.kind === "pending" ? null : verdict.kind === "pass" ? "success" : "failure", producerAppId: 777 });
+  }
+}
+
+describe.skipIf(!RUN)("T-007 gate ledger (local stack)", () => {
+  let svc: ReturnType<typeof createClient>;
+  let store: PostgresLedgerStore;
+  let anon: ReturnType<typeof createClient>;
+
+  beforeAll(() => {
+    if (!["127.0.0.1", "localhost", "::1"].includes(new URL(URL_).hostname)) throw new Error(`Refusing non-local backend ${URL_}`);
+    svc = createClient(URL_, { awsCredentialsProvider: async () => ({ accessKeyId: "local", secretAccessKey: "local" }) });
+    store = new PostgresLedgerStore(svc);
+    anon = createClient(URL_, "hpk_v1.local", { auth: { authMode: "token", sessionStore: "memory" } });
+  });
+
+  it("test_ac_008: anon can't call the new helpers (permission denied)", async () => {
+    const calls: [string, Record<string, unknown>][] = [
+      ["limpid_sync_revision", { p_installation: 1, p_account: "a", p_github_repo_id: 1, p_full_name: "a/b", p_pr: 1, p_head: sha(), p_base: sha(), p_policy_version: version() }],
+      ["limpid_lock_revision", { p_revision: 1 }],
+      ["limpid_record_ci_run", { p_revision: 1, p_source: "verify", p_producer: CI, p_check_run_id: 1, p_status: "pass" }],
+      ["limpid_start_attempt", { p_revision: 1, p_kind: "model_review", p_source: "anthropic" }],
+      ["limpid_finish_attempt", { p_evidence: 1, p_status: "pass" }],
+      ["limpid_record_decision", { p_revision: 1, p_decision: "pass", p_reasons: [] }],
+    ];
+    for (const [fn, args] of calls) {
+      const res = await anon.rpc(fn, args);
+      expect(`${fn}: ${res.error?.code}`).toBe(`${fn}: 42501`);
+    }
+  });
+
+  it("syncRevision is idempotent and a new head, base or policy version is a new revision on the same PR", async () => {
+    const input = revisionInput();
+    const first = await store.syncRevision(input);
+    expect(await store.syncRevision(input)).toEqual(first);
+    const pushed = await store.syncRevision({ ...input, headSha: sha() });
+    const rebased = await store.syncRevision({ ...input, baseSha: sha() });
+    const repoliced = await store.syncRevision({ ...input, policyVersion: version() });
+    expect(new Set([first.revisionId, pushed.revisionId, rebased.revisionId, repoliced.revisionId]).size).toBe(4);
+    expect(new Set([first.prId, pushed.prId, rebased.prId, repoliced.prId])).toEqual(new Set([first.prId]));
+  });
+
+  it("test_ac_006: concurrent attempts on one (revision, kind, source) get distinct consecutive numbers", async () => {
+    const { revisionId } = await store.syncRevision(revisionInput());
+    const started = await Promise.all(Array.from({ length: 8 }, () => store.startAttempt(revisionId, "model_review", "anthropic", "global.anthropic.claude-opus-4-8")));
+    expect(started.map((s) => s.attemptNum).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+  });
+
+  it("test_ac_003: an older check run recorded after a newer one is stored with counts = false; a known run only moves forward", async () => {
+    const { revisionId } = await store.syncRevision(revisionInput());
+    expect(await store.recordCiRun(revisionId, { source: "verify", producerAppId: CI, checkRunId: 500, status: "running" })).toMatchObject({ attemptNum: 1, counts: true });
+    expect(await store.recordCiRun(revisionId, { source: "verify", producerAppId: CI, checkRunId: 400, status: "pass" })).toMatchObject({ attemptNum: 2, counts: false });
+    // The same run again: no new attempt; running never goes back to pending; a result freezes it.
+    expect(await store.recordCiRun(revisionId, { source: "verify", producerAppId: CI, checkRunId: 500, status: "pending" })).toMatchObject({ attemptNum: 1 });
+    await store.recordCiRun(revisionId, { source: "verify", producerAppId: CI, checkRunId: 500, status: "fail" });
+    await store.recordCiRun(revisionId, { source: "verify", producerAppId: CI, checkRunId: 500, status: "pass" });
+    const evidence = await store.listEvidence(revisionId);
+    expect(evidence.map((e) => [e.attemptNum, e.status, e.counts])).toEqual([
+      [1, "fail", true],
+      [2, "pass", false],
+    ]);
+    const policy = policyFromTrusted([{ appId: CI, name: "verify" }]);
+    expect(evaluateGate({ policy, evidence, signedOff: false }).decision).toBe("fail");
+
+    // counts is part of an attempt's identity: not even service_role can flip it.
+    const flip = await svc.from("evidence").update({ counts: true }).eq("revision_id", revisionId).eq("attempt_num", 2);
+    expect(flip.error?.message ?? "").toMatch(/final|identity/);
+  });
+
+  it("test_ac_003: a late result for an older model-review attempt is stored and never counts", async () => {
+    const { revisionId } = await store.syncRevision(revisionInput());
+    const first = await store.startAttempt(revisionId, "model_review", "anthropic", "global.anthropic.claude-opus-4-8");
+    await store.startAttempt(revisionId, "model_review", "anthropic", "global.anthropic.claude-opus-4-8");
+    expect(await store.finishAttempt(first.evidenceId, { status: "pass", blockingCount: 0 })).toBe("recorded");
+    expect(await store.finishAttempt(first.evidenceId, { status: "fail", blockingCount: 1 })).toBe("final");
+    const evidence = await store.listEvidence(revisionId);
+    expect(evidence.map((e) => [e.attemptNum, e.status, e.modelFamily])).toEqual([
+      [1, "pass", "anthropic"],
+      [2, "running", "anthropic"],
+    ]);
+    const policy = { ...policyFromTrusted([]), minModelFamilies: 1 };
+    expect(evaluateGate({ policy, evidence, signedOff: false }).decision).toBe("pending");
+  });
+
+  it("test_ac_007: a decision is appended only when it changes", async () => {
+    const { revisionId } = await store.syncRevision(revisionInput());
+    expect(await store.recordDecision(revisionId, { decision: "pending", reasons: ["waiting"] })).toBe(true);
+    expect(await store.recordDecision(revisionId, { decision: "pending", reasons: ["waiting"] })).toBe(false);
+    expect(await store.recordDecision(revisionId, { decision: "pass", reasons: ["ok"] })).toBe(true);
+    const rows = await svc.from("gate_decisions").select("decision").eq("revision_id", revisionId).order("id");
+    expect(rows.data?.map((r) => r.decision)).toEqual(["pending", "pass"]);
+  });
+
+  it("test_ac_001_ac_005: reconcile over the Postgres ledger: a push and a policy change each start over (adversarial tests 2 and 10)", async () => {
+    const ref = { githubInstallationId: randomInt(1, 2 ** 40), owner: "acme", repo: "demo" };
+    const gh = new FakeGitHub({ number: 1, state: "open", headSha: sha(), isFork: false, baseSha: sha(), baseRepoId: randomInt(1, 2 ** 40) });
+    const verify = policyFromTrusted([{ appId: CI, name: "verify" }]);
+    const strict = policyFromTrusted([{ appId: CI, name: "verify" }, { appId: CI, name: "lint" }]);
+    const run = (p = verify) => reconcileGate(gh, 1, ledgerDecider(store, ref, p), 777);
+
+    gh.ci("verify", "completed", "success");
+    expect((await run()).verdict).toBe("pass");
+    expect((await run(strict)).verdict).toBe("pending"); // policy change
+    gh.pull = { ...gh.pull, headSha: sha() }; // push
+    expect((await run()).verdict).toBe("pending");
+    gh.ci("verify", "completed", "success");
+    expect((await run()).verdict).toBe("pass");
+    expect(gh.published).toEqual(["pass", "pending", "pending", "pass"]);
+  });
+});

@@ -1,5 +1,13 @@
 import { decideGate, type ObservedCheckRun, type SpikeVerdict, type TrustedCheck } from "./spike";
 
+/**
+ * Decides the verdict for a PR's current head from the check runs GitHub reports on it
+ * (our own `limpid/gate` runs excluded). The ledger decider (gate/ledger-decider.ts) records
+ * them as evidence and evaluates the revision; a plain list of trusted checks uses the
+ * spike's stateless rule.
+ */
+export type Decider = (pull: PullSnapshot, evidenceRuns: ObservedCheckRun[]) => Promise<SpikeVerdict>;
+
 export const GATE_CHECK_NAME = "limpid/gate";
 
 export interface PullSnapshot {
@@ -8,6 +16,10 @@ export interface PullSnapshot {
   headSha: string;
   /** True when the head branch lives in a fork. */
   isFork: boolean;
+  /** The base branch's commit; part of the revision. */
+  baseSha: string;
+  /** GitHub's id of the base repository (the repo the PR targets). */
+  baseRepoId: number;
 }
 
 /** The GitHub calls reconcile needs; injected so tests can fake GitHub. */
@@ -53,7 +65,7 @@ function matches(current: ObservedCheckRun | undefined, verdict: SpikeVerdict): 
 export async function reconcileGate(
   gh: GateGitHub,
   prNumber: number,
-  trusted: TrustedCheck[],
+  decide: TrustedCheck[] | Decider,
   ourAppId: number,
   maxRounds = 3,
   ctx: ReconcileContext = {},
@@ -79,7 +91,9 @@ export async function reconcileGate(
             kind: "pending",
             summary: `This commit has ${list.totalCount} check runs, more than the gate can read, so it stays closed.`,
           }
-        : decideGate(headSha, evidence, trusted);
+        : Array.isArray(decide)
+          ? decideGate(headSha, evidence, decide)
+          : await decide(pull, evidence);
 
     const newestOurs = ours.sort((a, b) => b.id - a.id)[0];
     if (matches(newestOurs, verdict)) {

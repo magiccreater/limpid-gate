@@ -11,6 +11,8 @@
  */
 import { randomUUID } from "node:crypto";
 import type { createClient } from "@aws-amplifygen3/backend-client-js";
+import type { Evidence, EvidenceKind, EvidenceStatus, GateResult } from "../contracts";
+import { modelFamilyOf } from "../models/registry";
 
 export type DeliveryClaim =
   | { kind: "new"; attempts: 1 }
@@ -42,7 +44,57 @@ export type JobOutcome = "done" | { retryAt: Date; error: string } | { dead: str
  */
 export type FinishResult = "done" | "rerun" | "retry" | "dead" | "lost";
 
-export interface LedgerStore {
+/** Identifies a revision: (PR, head SHA, base SHA, policy version) plus what's needed to create its parents. */
+export interface RevisionInput {
+  githubInstallationId: number;
+  /** The installation's account (the repo owner). */
+  accountLogin: string;
+  githubRepoId: number;
+  /** "owner/repo" */
+  fullName: string;
+  prNumber: number;
+  headSha: string;
+  baseSha: string;
+  policyVersion: string;
+}
+
+export interface CiRunInput {
+  /** The check's name (the evidence source). */
+  source: string;
+  producerAppId: number;
+  /** GitHub's check-run id: a re-run always has a higher one. */
+  checkRunId: number;
+  status: EvidenceStatus;
+}
+
+export interface AttemptResult {
+  status: "pass" | "fail" | "error";
+  blockingCount: number;
+  findings?: unknown[];
+  costUsd?: number;
+}
+
+/** The ledger side of the gate (T-007): revisions, server-numbered attempts, decisions. */
+export interface GateLedger {
+  /** Upserts the installation, repo and PR, and returns the revision (created if new). */
+  syncRevision(input: RevisionInput): Promise<{ revisionId: number; prId: number }>;
+  /**
+   * One evidence attempt per check run. A new run gets the next attempt number; one older than a
+   * run already recorded for the check is stored with counts = false. A known run's status only moves forward.
+   */
+  recordCiRun(revisionId: number, run: CiRunInput): Promise<{ evidenceId: number; attemptNum: number; counts: boolean }>;
+  /** Starts the next attempt of a scan or model review, as running. */
+  startAttempt(revisionId: number, kind: Exclude<EvidenceKind, "ci_check">, source: string, modelId?: string | null): Promise<{ evidenceId: number; attemptNum: number }>;
+  /** Records an attempt's result; "final" if it already had one (nothing changes). */
+  finishAttempt(evidenceId: number, result: AttemptResult): Promise<"recorded" | "final">;
+  /** Every attempt of the revision. Model families come from the server-side registry, never from the row. */
+  listEvidence(revisionId: number): Promise<Evidence[]>;
+  hasSignoff(revisionId: number): Promise<boolean>;
+  /** Appends the decision unless it equals the revision's latest one; true when appended. */
+  recordDecision(revisionId: number, result: GateResult): Promise<boolean>;
+}
+
+export interface LedgerStore extends GateLedger {
   claimDelivery(deliveryId: string, event: string): Promise<DeliveryClaim>;
   /** Never downgrades a processed delivery to failed. */
   finishDelivery(deliveryId: string, result: { ok: true } | { ok: false; error: string }): Promise<void>;
@@ -84,10 +136,112 @@ interface MemJob extends PrRef {
   lastError: string | null;
 }
 
+interface MemEvidence {
+  id: number;
+  revisionId: number;
+  kind: EvidenceKind;
+  source: string;
+  modelId: string | null;
+  attemptNum: number;
+  status: EvidenceStatus;
+  blockingCount: number;
+  externalId: string | null;
+  counts: boolean;
+}
+
+const FINAL: EvidenceStatus[] = ["pass", "fail", "error"];
+
+/** The registry decides a model review's family; a row's own claim is never trusted. */
+function toEvidence(e: { kind: EvidenceKind; source: string; modelId: string | null; attemptNum: number; status: EvidenceStatus; blockingCount: number; counts: boolean }): Evidence {
+  return {
+    kind: e.kind,
+    source: e.source,
+    attemptNum: e.attemptNum,
+    status: e.status,
+    blockingCount: e.blockingCount,
+    modelFamily: e.kind === "model_review" && e.modelId ? modelFamilyOf(e.modelId) : null,
+    counts: e.counts,
+  };
+}
+
 export class MemoryLedgerStore implements LedgerStore {
   deliveries = new Map<string, MemDelivery>();
   jobs: MemJob[] = [];
+  prs = new Map<string, number>();
+  revisions: (RevisionInput & { id: number; prId: number })[] = [];
+  evidence: MemEvidence[] = [];
+  decisions: { revisionId: number; decision: GateResult["decision"]; reasons: string[] }[] = [];
+  signoffs: { revisionId: number; userId: string }[] = [];
   private nextId = 1;
+  private nextRow = 1;
+
+  async syncRevision(input: RevisionInput) {
+    const prKey = `${input.githubInstallationId}:${input.githubRepoId}:${input.prNumber}`;
+    if (!this.prs.has(prKey)) this.prs.set(prKey, this.nextRow++);
+    const prId = this.prs.get(prKey)!;
+    const existing = this.revisions.find(
+      (r) => r.prId === prId && r.headSha === input.headSha && r.baseSha === input.baseSha && r.policyVersion === input.policyVersion,
+    );
+    if (existing) return { revisionId: existing.id, prId };
+    const id = this.nextRow++;
+    this.revisions.push({ ...input, id, prId });
+    return { revisionId: id, prId };
+  }
+
+  async recordCiRun(revisionId: number, run: CiRunInput) {
+    const ofCheck = this.evidence.filter((e) => e.revisionId === revisionId && e.kind === "ci_check" && e.source === run.source);
+    const known = ofCheck.find((e) => e.externalId === String(run.checkRunId));
+    if (known) {
+      if (!FINAL.includes(known.status) && known.status !== run.status && !(known.status === "running" && run.status === "pending")) known.status = run.status;
+      return { evidenceId: known.id, attemptNum: known.attemptNum, counts: known.counts };
+    }
+    const newest = ofCheck.reduce((max, e) => Math.max(max, Number(e.externalId)), -Infinity);
+    const row: MemEvidence = {
+      id: this.nextRow++,
+      revisionId,
+      kind: "ci_check",
+      source: run.source,
+      modelId: null,
+      attemptNum: ofCheck.reduce((max, e) => Math.max(max, e.attemptNum), 0) + 1,
+      status: run.status,
+      blockingCount: 0,
+      externalId: String(run.checkRunId),
+      counts: ofCheck.length === 0 || run.checkRunId > newest,
+    };
+    this.evidence.push(row);
+    return { evidenceId: row.id, attemptNum: row.attemptNum, counts: row.counts };
+  }
+
+  async startAttempt(revisionId: number, kind: Exclude<EvidenceKind, "ci_check">, source: string, modelId: string | null = null) {
+    const last = this.evidence.filter((e) => e.revisionId === revisionId && e.kind === kind && e.source === source).reduce((max, e) => Math.max(max, e.attemptNum), 0);
+    const row: MemEvidence = { id: this.nextRow++, revisionId, kind, source, modelId, attemptNum: last + 1, status: "running", blockingCount: 0, externalId: null, counts: true };
+    this.evidence.push(row);
+    return { evidenceId: row.id, attemptNum: row.attemptNum };
+  }
+
+  async finishAttempt(evidenceId: number, result: AttemptResult) {
+    const e = this.evidence.find((x) => x.id === evidenceId);
+    if (!e) throw new Error(`no evidence ${evidenceId}`);
+    if (FINAL.includes(e.status)) return "final" as const;
+    e.status = result.status;
+    e.blockingCount = result.blockingCount;
+    return "recorded" as const;
+  }
+
+  async listEvidence(revisionId: number) {
+    return this.evidence.filter((e) => e.revisionId === revisionId).map(toEvidence);
+  }
+
+  async hasSignoff(revisionId: number) {
+    return this.signoffs.some((x) => x.revisionId === revisionId);
+  }
+
+  async recordDecision(revisionId: number, result: GateResult) {
+    const last = this.decisions.filter((d) => d.revisionId === revisionId).at(-1);
+    if (last && last.decision === result.decision && JSON.stringify(last.reasons) === JSON.stringify(result.reasons)) return false;
+    this.decisions.push({ revisionId, decision: result.decision, reasons: [...result.reasons] });
+    return true;
+  }
 
   async claimDelivery(deliveryId: string, event: string): Promise<DeliveryClaim> {
     const d = this.deliveries.get(deliveryId);
@@ -272,5 +426,88 @@ export class PostgresLedgerStore implements LedgerStore {
     const { data, error } = await this.db.from("reconcile_jobs").select("status").eq("id", id).maybeSingle();
     check(error, "read job");
     return ((data as { status?: "pending" | "done" | "dead" } | null)?.status ?? null) as "pending" | "done" | "dead" | null;
+  }
+
+  async syncRevision(input: RevisionInput) {
+    const { data, error } = await this.db.rpc("limpid_sync_revision", {
+      p_installation: input.githubInstallationId,
+      p_account: input.accountLogin,
+      p_github_repo_id: input.githubRepoId,
+      p_full_name: input.fullName,
+      p_pr: input.prNumber,
+      p_head: input.headSha,
+      p_base: input.baseSha,
+      p_policy_version: input.policyVersion,
+    });
+    check(error, "sync revision");
+    const row = (data as { revision_id: number; pr_id: number }[])[0];
+    if (!row?.revision_id) throw new Error("ledger sync revision returned no row");
+    return { revisionId: Number(row.revision_id), prId: Number(row.pr_id) };
+  }
+
+  async recordCiRun(revisionId: number, run: CiRunInput) {
+    const { data, error } = await this.db.rpc("limpid_record_ci_run", {
+      p_revision: revisionId,
+      p_source: run.source,
+      p_producer: run.producerAppId,
+      p_check_run_id: run.checkRunId,
+      p_status: run.status,
+    });
+    check(error, "record CI run");
+    const row = (data as { evidence_id: number; attempt_num: number; counts: boolean }[])[0];
+    if (!row) throw new Error("ledger record CI run returned no row");
+    return { evidenceId: Number(row.evidence_id), attemptNum: Number(row.attempt_num), counts: Boolean(row.counts) };
+  }
+
+  async startAttempt(revisionId: number, kind: Exclude<EvidenceKind, "ci_check">, source: string, modelId: string | null = null) {
+    const { data, error } = await this.db.rpc("limpid_start_attempt", { p_revision: revisionId, p_kind: kind, p_source: source, p_model_id: modelId });
+    check(error, "start attempt");
+    const row = (data as { evidence_id: number; attempt_num: number }[])[0];
+    if (!row) throw new Error("ledger start attempt returned no row");
+    return { evidenceId: Number(row.evidence_id), attemptNum: Number(row.attempt_num) };
+  }
+
+  async finishAttempt(evidenceId: number, result: AttemptResult) {
+    const { data, error } = await this.db.rpc("limpid_finish_attempt", {
+      p_evidence: evidenceId,
+      p_status: result.status,
+      p_blocking: result.blockingCount,
+      p_findings: result.findings ?? [],
+      p_cost: result.costUsd ?? 0,
+    });
+    check(error, "finish attempt");
+    return data as "recorded" | "final";
+  }
+
+  async listEvidence(revisionId: number) {
+    const { data, error } = await this.db
+      .from("evidence")
+      .select("kind, source, model_id, attempt_num, status, blocking_count, counts")
+      .eq("revision_id", revisionId)
+      .order("id");
+    check(error, "list evidence");
+    return ((data ?? []) as Record<string, unknown>[]).map((r) =>
+      toEvidence({
+        kind: r.kind as EvidenceKind,
+        source: r.source as string,
+        modelId: (r.model_id as string | null) ?? null,
+        attemptNum: Number(r.attempt_num),
+        status: r.status as EvidenceStatus,
+        blockingCount: Number(r.blocking_count),
+        counts: Boolean(r.counts),
+      }),
+    );
+  }
+
+  async hasSignoff(revisionId: number) {
+    const { data, error } = await this.db.from("signoffs").select("id").eq("revision_id", revisionId).limit(1);
+    check(error, "read sign-offs");
+    return ((data ?? []) as unknown[]).length > 0;
+  }
+
+  async recordDecision(revisionId: number, result: GateResult) {
+    const { data, error } = await this.db.rpc("limpid_record_decision", { p_revision: revisionId, p_decision: result.decision, p_reasons: result.reasons });
+    check(error, "record decision");
+    return Boolean(data);
   }
 }

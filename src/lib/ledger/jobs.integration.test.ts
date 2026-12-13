@@ -31,7 +31,7 @@ class FakeRepo implements RepoGitHub {
   }
   async getPull() {
     this.calls++;
-    return { number: 1, state: "open" as const, headSha: this.headSha, isFork: false };
+    return { number: 1, state: "open" as const, headSha: this.headSha, isFork: false, baseSha: "b".repeat(40), baseRepoId: 99 };
   }
   async listCheckRuns(s: string) {
     this.calls++;
@@ -142,7 +142,7 @@ describe.skipIf(!RUN)("T-006 ledger store and reconcile jobs (local stack)", () 
     const head = sha();
     const gh = new FakeRepo(head);
     gh.failPublishes = 1;
-    const runner = jobRunner({ github: async () => gh, trusted: parseTrustedChecks("15368:verify"), ourAppId: 777 });
+    const runner = jobRunner({ store, github: async () => gh, trusted: parseTrustedChecks("15368:verify"), ourAppId: 777 });
     const r = await runReconcileJobs(store, runner, { ids: [first] });
     expect(r.retried).toEqual([first]);
     const row = await svc.from("reconcile_jobs").select("status, attempts, next_attempt_at, last_error").eq("id", first).single();

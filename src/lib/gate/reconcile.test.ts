@@ -6,13 +6,14 @@ const OUR_APP = 777;
 const CI = 15368;
 const trusted = parseTrustedChecks(`${CI}:verify`);
 const A = "a".repeat(40);
+const BASE = "b".repeat(40);
 const B = "b".repeat(40);
 
 /** An in-memory GitHub: one PR, check runs per commit, ids always increasing. */
 class FakeGitHub implements GateGitHub {
   nextId = 1;
   runs: ObservedCheckRun[] = [];
-  pull: PullSnapshot = { number: 1, state: "open", headSha: A, isFork: false };
+  pull: PullSnapshot = { number: 1, state: "open", headSha: A, isFork: false, baseSha: BASE, baseRepoId: 99 };
   /** Runs before each publish lands, to simulate something changing mid-flight. */
   beforePublish: (() => void) | null = null;
   /** Simulates GitHub reporting more runs than the client could read. */

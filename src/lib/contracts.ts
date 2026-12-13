@@ -77,16 +77,35 @@ export type EvidenceKind =
   | "model_review"
   | "external_reviewer";
 
-export type EvidenceStatus = "pending" | "running" | "pass" | "fail" | "cancelled";
+/** Matches `evidence.status` in the ledger. `error` (a timeout, invalid output) counts as a failure. */
+export type EvidenceStatus = "pending" | "running" | "pass" | "fail" | "error";
 
+/** One attempt of one piece of evidence, for the revision being judged. */
 export interface Evidence {
   kind: EvidenceKind;
   /** CI check name, scanner name, or model family. */
   source: string;
+  /** Assigned by the ledger; only the highest one of a (kind, source) counts. */
   attemptNum: number;
   status: EvidenceStatus;
   blockingCount: number;
   modelFamily: ModelFamily | null;
+  /** False for a late result stored for audit only (e.g. an older CI run recorded after a newer one). */
+  counts: boolean;
+}
+
+/** The rules a revision is judged by. Its hash is the revision's policy version. */
+export interface GatePolicy {
+  /** CI checks that must pass, trusted by (producer app id, check name). */
+  requiredCiChecks: { appId: number; name: string }[];
+  /** "block": the secret scan must run and find nothing blocking. */
+  secretScan: "block" | "off";
+  /** "block": a blocking pattern finding fails the gate. "warn": shown, never blocks. */
+  patternScan: "block" | "warn" | "off";
+  /** Distinct model families whose latest review must pass. 0 turns model review off. */
+  minModelFamilies: number;
+  /** A human must sign off on this exact revision before the gate passes. */
+  humanSignoff: boolean;
 }
 
 export type GateDecision = "pass" | "fail" | "pending";
@@ -95,3 +114,13 @@ export interface GateResult {
   decision: GateDecision;
   reasons: string[];
 }
+
+export interface GateInput {
+  policy: GatePolicy;
+  /** Every attempt recorded for the current revision (older revisions are never passed in). */
+  evidence: Evidence[];
+  signedOff: boolean;
+}
+
+/** Pure: no I/O, no clock. */
+export type EvaluateGate = (input: GateInput) => GateResult;
