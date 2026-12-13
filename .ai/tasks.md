@@ -6,6 +6,7 @@ Owners follow the table in `AGENTS.md`. Exit checks come from the plan's schedul
 
 ## In progress
 
+- [ ] T-006 · Webhook dedupe and reconcile jobs · `src/lib/github/webhook-handler.ts`, `src/lib/gate/jobs.ts`, `src/lib/ledger/store.ts`, `migrations/` · Claude · since 2026-12-10 · Builds on T-005 (PR #9). Adversarial test 11 passes (unit and local stack). Follow-up: schedule the drain endpoint and redeliver GitHub's failed deliveries.
 - [ ] T-005 · Ledger schema and migrations with RLS · `migrations/`, `src/lib/ledger/` · Claude · since 2026-12-10 · Two migrations, 11 local integration tests (`LIMPID_DB_TESTS=1`). Adversarial test 1 passes locally. In review; deploying to preview needs Chintan's go-ahead.
 - [ ] T-003 · Install god-of-code-kit and seed the project brain · `.ai/`, `.claude/`, `AGENTS.md`, `GEMINI.md` · Claude · since 2026-12-10 · PR from `claude/install-kit`.
 
@@ -13,7 +14,6 @@ Owners follow the table in `AGENTS.md`. Exit checks come from the plan's schedul
 
 ## Todo
 
-- [ ] T-006 · Webhook dedupe and outbox · `src/app/api/github/` · Claude · Depends on T-005. Test 11: the same delivery twice is processed once. Replaces the spike's "next event repairs it" gap.
 - [ ] T-007 · Gate evaluator over the ledger with attempt numbers · `src/lib/gate/` · Claude · Depends on T-005. Tests 2–5 and 10: stale on push or policy change, latest attempt wins, late results never green, pending blocks.
 - [ ] T-008 · Lambda review worker with two Bedrock reviewers · `functions/` · Claude · Schema-validated JSON, invalid output or timeout = fail (test 8), server-side allow-list of reviewer model ids, daily budget cap, cost metering. Uses `src/lib/scanner` and `src/lib/models`.
 - [ ] T-009 · Author-family detection and quorum · `src/lib/gate/` · Claude · Tests 6, 7 and 9. Author family is a hint unless the repo has a trusted author record.

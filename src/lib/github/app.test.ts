@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { CHECK_RUNS_PER_PAGE, collectCheckRunPages, type ApiCheckRun } from "./app";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CHECK_RUNS_PER_PAGE, collectCheckRunPages, getPull, type ApiCheckRun } from "./app";
 
 const run = (id: number, conclusion = "success"): ApiCheckRun => ({
   id,
@@ -56,5 +56,36 @@ describe("collectCheckRunPages", () => {
     const list = await collectCheckRunPages(async (page) => ({ total_count: 102, check_runs: pages[page - 1] ?? [] }));
     expect(list.runs).toHaveLength(101);
     expect(list.complete).toBe(false);
+  });
+});
+
+describe("GitHub calls are cancellable (Codex review of #10)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** A GitHub that never answers, but honours the request's abort signal like real fetch. */
+  function hangingFetch(seen: { signal?: AbortSignal }) {
+    return vi.fn((_url: string, init: RequestInit) => {
+      seen.signal = init.signal ?? undefined;
+      return new Promise<Response>((_, reject) => init.signal?.addEventListener("abort", () => reject(init.signal?.reason)));
+    });
+  }
+
+  it("every call carries a signal, so it has a timeout even when the caller passes none", async () => {
+    const seen: { signal?: AbortSignal } = {};
+    vi.stubGlobal("fetch", hangingFetch(seen));
+    void getPull("t", "acme", "demo", 1).catch(() => {});
+    await Promise.resolve();
+    expect(seen.signal).toBeInstanceOf(AbortSignal);
+    expect(seen.signal?.aborted).toBe(false);
+  });
+
+  it("the caller's signal cancels the call", async () => {
+    const seen: { signal?: AbortSignal } = {};
+    vi.stubGlobal("fetch", hangingFetch(seen));
+    const controller = new AbortController();
+    const call = getPull("t", "acme", "demo", 1, controller.signal);
+    controller.abort(new Error("job deadline"));
+    await expect(call).rejects.toThrow("job deadline");
+    expect(seen.signal?.aborted).toBe(true);
   });
 });
