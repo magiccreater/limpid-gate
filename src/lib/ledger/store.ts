@@ -31,6 +31,8 @@ export interface ReconcileJob extends PrRef {
   attempts: number;
   /** The lease this caller holds: finishJob records only while it still matches. */
   leaseToken: string;
+  /** When the lease ends; another runner can take the job from then on. */
+  leaseUntil: Date;
 }
 
 export type JobOutcome = "done" | { retryAt: Date; error: string } | { dead: string };
@@ -143,6 +145,7 @@ export class MemoryLedgerStore implements LedgerStore {
         prNumber: j.prNumber,
         attempts: j.attempts,
         leaseToken: j.leaseToken,
+        leaseUntil,
       };
     });
   }
@@ -245,6 +248,8 @@ export class PostgresLedgerStore implements LedgerStore {
         prNumber: Number(r.pr_number),
         attempts: Number(r.attempts),
         leaseToken: r.lease_token as string,
+        // The lease we asked for; the SQL function stores exactly this value.
+        leaseUntil,
       }))
       .sort((a, b) => a.id - b.id);
   }

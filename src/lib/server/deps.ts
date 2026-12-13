@@ -23,8 +23,8 @@ export function ledgerStore(): PostgresLedgerStore {
 
 function repoGitHub(token: string, owner: string, repo: string): RepoGitHub {
   return {
-    async getPull(prNumber) {
-      const pull = await getPull(token, owner, repo, prNumber);
+    async getPull(prNumber, signal) {
+      const pull = await getPull(token, owner, repo, prNumber, signal);
       return {
         number: pull.number,
         state: pull.state,
@@ -34,8 +34,8 @@ function repoGitHub(token: string, owner: string, repo: string): RepoGitHub {
         isFork: pull.head.repo?.id !== pull.base.repo.id,
       };
     },
-    async listCheckRuns(sha) {
-      const list = await listCheckRuns(token, owner, repo, sha);
+    async listCheckRuns(sha, signal) {
+      const list = await listCheckRuns(token, owner, repo, sha, signal);
       const runs = list.runs.map((r) => ({
         id: r.id,
         name: r.name,
@@ -46,8 +46,8 @@ function repoGitHub(token: string, owner: string, repo: string): RepoGitHub {
       }));
       return { runs, complete: list.complete, totalCount: list.totalCount };
     },
-    openPullsForCommit: (sha) => openPullsForCommit(token, owner, repo, sha),
-    async publish(sha, verdict) {
+    openPullsForCommit: (sha, signal) => openPullsForCommit(token, owner, repo, sha, signal),
+    async publish(sha, verdict, signal) {
       await publishGateCheck(token, {
         owner,
         repo,
@@ -55,7 +55,7 @@ function repoGitHub(token: string, owner: string, repo: string): RepoGitHub {
         conclusion: verdict.kind === "pending" ? null : verdict.kind === "pass" ? "success" : "failure",
         title: verdict.kind === "pass" ? "Fresh evidence passed" : verdict.kind === "fail" ? "Evidence failed" : "Waiting for fresh evidence",
         summary: verdict.summary,
-      });
+      }, signal);
     },
   };
 }

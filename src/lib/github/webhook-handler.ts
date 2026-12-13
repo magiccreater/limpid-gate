@@ -23,7 +23,7 @@ import { verifyWebhookSignature } from "./signature";
 
 /** GitHub access for one installation's repo. */
 export interface RepoGitHub extends GateGitHub {
-  openPullsForCommit(sha: string): Promise<number[]>;
+  openPullsForCommit(sha: string, signal?: AbortSignal): Promise<number[]>;
 }
 
 export interface WebhookDeps {
@@ -42,9 +42,9 @@ const CHECK_ACTIONS = ["created", "completed", "rerequested"];
 /** Runs each job through its own installation's GitHub client. */
 export function jobRunner(deps: Pick<WebhookDeps, "github" | "trusted" | "ourAppId">): JobRunner {
   return {
-    async run(job) {
+    async run(job, ctx) {
       const gh = await deps.github(job.githubInstallationId, job.owner, job.repo);
-      const result = await reconcileGate(gh, job.prNumber, deps.trusted, deps.ourAppId);
+      const result = await reconcileGate(gh, job.prNumber, deps.trusted, deps.ourAppId, undefined, ctx);
       if (!result.converged) throw new Error(`reconcile of PR #${job.prNumber} did not converge after ${result.published} publishes`);
     },
   };
@@ -88,8 +88,10 @@ async function affectedPrs(deps: WebhookDeps, eventName: string | null, payload:
   return { ignored: eventName ?? "no event" };
 }
 
-/** Most passes over a delivery's jobs; the deadline normally ends the loop first. */
-const MAX_PASSES = 20;
+/** Pause between passes while another runner holds a job. */
+const POLL_MS = 200;
+/** Most passes over a delivery's jobs: enough to poll for the whole budget, so the deadline ends the loop. */
+const MAX_PASSES = Math.ceil(WEBHOOK_BUDGET_MS / POLL_MS) + 1;
 
 /**
  * Runs the delivery's jobs until each is done, failed or the deadline passes.
@@ -118,7 +120,7 @@ async function settleJobs(deps: WebhookDeps, ids: number[], deadline: number, no
       open.delete(id);
     });
     // Nothing ran here this pass: another runner holds the rest, so wait a little.
-    if (open.size > 0 && run.rerun.length === 0 && now().getTime() < deadline) await new Promise((r) => setTimeout(r, 200));
+    if (open.size > 0 && run.rerun.length === 0 && now().getTime() < deadline) await new Promise((r) => setTimeout(r, Math.min(POLL_MS, deadline - now().getTime())));
   }
   return { open: [...open], covered, ...failed };
 }

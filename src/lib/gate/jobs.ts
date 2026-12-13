@@ -6,6 +6,12 @@
  * never replay an old verdict. A failed run is retried with exponential
  * backoff, at most MAX_ATTEMPTS times, then marked dead. A run stops taking
  * new jobs once its time budget is spent, and stays well inside the lease.
+ *
+ * Each job also gets a hard deadline: the run's budget, or PUBLISH_MARGIN_MS
+ * before its lease ends, whichever is first. At that deadline its GitHub calls
+ * are aborted, the run stops waiting for it, and it may no longer publish, so
+ * a stalled worker can't publish after a replacement worker took the job over
+ * (Codex review of #10) and can't hold a webhook past its budget.
  */
 import type { LedgerStore, ReconcileJob } from "../ledger/store";
 
@@ -16,10 +22,33 @@ export const LEASE_MS = 60_000;
 export const DEFAULT_BUDGET_MS = 6_000;
 /** A webhook's whole budget, counted from when the request arrives. */
 export const WEBHOOK_BUDGET_MS = 8_000;
+/**
+ * A job may start a publish only while its lease has at least this long left.
+ * Each GitHub call is capped at GITHUB_CALL_TIMEOUT_MS (5 s, in github/app.ts),
+ * so a publish is sent at least 10 s before another worker can take the lease.
+ */
+export const PUBLISH_MARGIN_MS = 15_000;
+
+/** Raised when a job's run is past its deadline or no longer holds the lease. */
+export class JobDeadlineError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "JobDeadlineError";
+  }
+}
+
+export interface JobContext {
+  /** Epoch ms by which this run of the job must stop. */
+  deadline: number;
+  /** Aborted at the deadline or once the run is over. Pass it to every GitHub call. */
+  signal: AbortSignal;
+  /** Throws JobDeadlineError unless this run may still publish. Call it right before every publish. */
+  assertCanPublish(): void;
+}
 
 export interface JobRunner {
   /** Reconciles the job's PR against GitHub's current state. Throws on failure. */
-  run(job: ReconcileJob): Promise<void>;
+  run(job: ReconcileJob, ctx: JobContext): Promise<void>;
 }
 
 export interface RunResult {
@@ -49,19 +78,44 @@ export async function runReconcileJobs(
   const result: RunResult = { done: [], retried: [], dead: [], rerun: [], skipped: [] };
 
   for (const job of jobs) {
-    if (now().getTime() >= deadline) {
+    const jobDeadline = Math.min(deadline, job.leaseUntil.getTime() - PUBLISH_MARGIN_MS);
+    const remaining = jobDeadline - now().getTime();
+    if (remaining <= 0) {
       // Not reached: its lease expires and the next run takes it.
       result.skipped.push(job.id);
       continue;
     }
     const attempts = job.attempts + 1;
+    const controller = new AbortController();
+    const ctx: JobContext = {
+      deadline: jobDeadline,
+      signal: controller.signal,
+      assertCanPublish() {
+        if (controller.signal.aborted) throw new JobDeadlineError(`job ${job.id}: this run is over, so it may not publish`);
+        if (now().getTime() >= jobDeadline) throw new JobDeadlineError(`job ${job.id}: past its deadline, so it may not publish`);
+      },
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        const error = new JobDeadlineError(`job ${job.id} did not finish within ${remaining} ms`);
+        controller.abort(error);
+        reject(error);
+      }, remaining);
+    });
     let outcome: Parameters<LedgerStore["finishJob"]>[2];
     try {
-      await runner.run(job);
+      const running = runner.run(job, ctx);
+      running.catch(() => {}); // if the deadline wins, a later failure of the abandoned run is expected
+      await Promise.race([running, expired]);
       outcome = "done";
     } catch (e) {
       const error = e instanceof Error ? e.message : String(e);
       outcome = attempts >= MAX_ATTEMPTS ? { dead: error } : { retryAt: new Date(now().getTime() + backoffMs(attempts)), error };
+    } finally {
+      clearTimeout(timer);
+      // The run is over either way: abort its GitHub calls and block any later publish.
+      controller.abort(new JobDeadlineError(`job ${job.id}: run finished`));
     }
     const recorded = await store.finishJob(job, attempts, outcome);
     if (recorded === "lost") result.skipped.push(job.id);

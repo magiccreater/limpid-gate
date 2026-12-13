@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { MemoryLedgerStore } from "../ledger/store";
-import { MAX_ATTEMPTS, backoffMs, runReconcileJobs, LEASE_MS } from "../gate/jobs";
+import { MAX_ATTEMPTS, backoffMs, runReconcileJobs, LEASE_MS, DEFAULT_BUDGET_MS, WEBHOOK_BUDGET_MS } from "../gate/jobs";
 import { GATE_CHECK_NAME, type PullSnapshot } from "../gate/reconcile";
 import { parseTrustedChecks, type ObservedCheckRun, type SpikeVerdict } from "../gate/spike";
 import { drainAuth } from "../server/drain-auth";
@@ -274,7 +274,7 @@ describe("handleWebhook (T-006)", () => {
     let entered!: () => void;
     const inside = new Promise<void>((r) => (entered = r));
     const real = jobRunner(deps);
-    const workerA = runReconcileJobs(store, { run: async (job) => { await real.run(job); entered(); await held; } });
+    const workerA = runReconcileJobs(store, { run: async (job, ctx) => { await real.run(job, ctx); entered(); await held; } });
     await inside;
 
     // CI completes and its delivery enqueues the same PR while A holds the lease.
@@ -344,6 +344,33 @@ describe("handleWebhook (T-006)", () => {
     expect(store.jobs[0].status).toBe("pending");
   });
 
+  it("a stalled GitHub call can't hold the webhook past its budget", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const { store, gh, deps } = setup();
+      gh.addCi(A, "success");
+      let signalSeen: AbortSignal | undefined;
+      deps.github = async () => ({
+        getPull: (_n: number, signal?: AbortSignal) => {
+          signalSeen = signal;
+          return new Promise<never>(() => {}); // GitHub never answers
+        },
+        listCheckRuns: (sha: string) => gh.listCheckRuns(sha),
+        openPullsForCommit: (sha: string) => gh.openPullsForCommit(sha),
+        publish: (sha: string, v: SpikeVerdict) => gh.publish(sha, v),
+      });
+      const pending = handleWebhook(delivery("stall-1", "pull_request", prOpened), deps);
+      await vi.advanceTimersByTimeAsync(WEBHOOK_BUDGET_MS);
+      const res = await pending;
+      expect(res.status).toBe(500);
+      expect(signalSeen?.aborted).toBe(true); // the GitHub call was cancelled, not left running
+      expect(store.jobs[0]).toMatchObject({ status: "pending", leaseToken: null });
+      expect(gh.published).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("a closed PR's job finishes without publishing", async () => {
     const { store, gh, deps } = setup();
     gh.pull.state = "closed";
@@ -405,6 +432,79 @@ describe("runReconcileJobs (T-006)", () => {
     expect(r.done).toEqual([1, 2]);
     expect(r.skipped).toEqual([3]);
     expect(store.jobs[2].status).toBe("pending");
+  });
+
+  it("test_ac_010: a stalled worker past its deadline never publishes, even after its lease went to a replacement (Codex P1 on #10)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const { store, gh, deps } = setup();
+      gh.addCi(A, "success");
+      const id = await store.enqueueReconcile({ githubInstallationId: INSTALL, owner: "acme", repo: "demo", prNumber: 1 });
+
+      // Worker A stalls inside GitHub's GET /pulls and ignores its abort signal; its stale view of CI is "in progress".
+      let release!: () => void;
+      const held = new Promise<void>((r) => (release = r));
+      let attemptedPublish = false;
+      const staleView: RepoGitHub = {
+        getPull: async () => {
+          await held;
+          return { ...gh.pull };
+        },
+        listCheckRuns: async (sha) => ({
+          runs: [{ id: 999, name: "verify", headSha: sha, status: "in_progress", conclusion: null, producerAppId: CI }],
+          complete: true,
+          totalCount: 1,
+        }),
+        openPullsForCommit: async () => [1],
+        publish: async (sha, verdict) => {
+          attemptedPublish = true;
+          await gh.publish(sha, verdict);
+        },
+      };
+      const workerA = runReconcileJobs(store, jobRunner({ ...deps, github: async () => staleView }));
+
+      // A's deadline passes: the run stops waiting for it and records a retry while it still holds the lease.
+      await vi.advanceTimersByTimeAsync(DEFAULT_BUDGET_MS);
+      const a = await workerA;
+      expect(a.retried).toEqual([id]);
+      expect(store.jobs[0].lastError).toMatch(/did not finish within/);
+
+      // Well past A's lease, worker B takes the job and publishes the current verdict.
+      await vi.advanceTimersByTimeAsync(LEASE_MS);
+      expect((await runReconcileJobs(store, jobRunner(deps))).done).toEqual([id]);
+      expect(gh.published).toEqual([{ sha: A, verdict: "pass" }]);
+
+      // A wakes up with its stale view. Without the guard it would publish "pending" over B's verdict.
+      release();
+      for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+      expect(attemptedPublish).toBe(false);
+      expect(gh.published).toEqual([{ sha: A, verdict: "pass" }]);
+      expect(gh.gate()?.conclusion).toBe("success");
+      expect(store.jobs[0].status).toBe("done");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a run whose deadline passed while it read GitHub may not publish", async () => {
+    const { store, gh, deps } = setup();
+    gh.addCi(A, "success");
+    await store.enqueueReconcile({ githubInstallationId: INSTALL, owner: "acme", repo: "demo", prNumber: 1 });
+    let clock = 2_000_000;
+    // Reading GitHub takes until 1 s short of the lease, far past the run's deadline.
+    const slow: RepoGitHub = {
+      getPull: async () => {
+        clock += LEASE_MS - 1_000;
+        return gh.getPull();
+      },
+      listCheckRuns: (sha) => gh.listCheckRuns(sha),
+      openPullsForCommit: (sha) => gh.openPullsForCommit(sha),
+      publish: (sha, verdict) => gh.publish(sha, verdict),
+    };
+    const r = await runReconcileJobs(store, jobRunner({ ...deps, github: async () => slow }), { now: () => new Date(clock), budgetMs: LEASE_MS });
+    expect(r.retried).toHaveLength(1);
+    expect(gh.published).toEqual([]);
+    expect(store.jobs[0].lastError).toMatch(/may not publish/);
   });
 
   it("runs another repo's job through that repo's own client", async () => {

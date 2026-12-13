@@ -31,9 +31,14 @@ export async function githubError(method: string, path: string, response: Respon
   return `GitHub ${method} ${path} failed: ${response.status}${message ? ` ${message}` : ""}`;
 }
 
+/** Longest a single GitHub API call may take; the caller's signal can end it sooner. */
+export const GITHUB_CALL_TIMEOUT_MS = 5_000;
+
 async function github<T>(path: string, token: string, init: RequestInit = {}): Promise<T> {
+  const timeout = AbortSignal.timeout(GITHUB_CALL_TIMEOUT_MS);
   const response = await fetch(`${GITHUB_API}${path}`, {
     ...init,
+    signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
     headers: {
       accept: "application/vnd.github+json",
       authorization: `Bearer ${token}`,
@@ -84,13 +89,14 @@ export interface GateCheck {
  * Publish a new `limpid/gate` check run on the head SHA. GitHub uses the
  * newest check run with this name, so publishing again replaces the verdict.
  */
-export async function publishGateCheck(token: string, check: GateCheck): Promise<{ id: number }> {
+export async function publishGateCheck(token: string, check: GateCheck, signal?: AbortSignal): Promise<{ id: number }> {
   const body =
     check.conclusion === null
       ? { status: "in_progress" }
       : { status: "completed", conclusion: check.conclusion, completed_at: new Date().toISOString() };
   return github<{ id: number }>(`/repos/${check.owner}/${check.repo}/check-runs`, token, {
     method: "POST",
+    signal,
     body: JSON.stringify({
       name: "limpid/gate",
       head_sha: check.headSha,
@@ -108,13 +114,13 @@ export interface ApiPull {
 }
 
 /** The PR as GitHub reports it now (not as a webhook snapshot). */
-export async function getPull(token: string, owner: string, repo: string, pullNumber: number): Promise<ApiPull> {
-  return github<ApiPull>(`/repos/${owner}/${repo}/pulls/${pullNumber}`, token);
+export async function getPull(token: string, owner: string, repo: string, pullNumber: number, signal?: AbortSignal): Promise<ApiPull> {
+  return github<ApiPull>(`/repos/${owner}/${repo}/pulls/${pullNumber}`, token, { signal });
 }
 
 /** Open PRs whose head is this commit; covers check runs that arrive with an empty pull_requests list. */
-export async function openPullsForCommit(token: string, owner: string, repo: string, sha: string): Promise<number[]> {
-  const pulls = await github<{ number: number; state: string }[]>(`/repos/${owner}/${repo}/commits/${sha}/pulls`, token);
+export async function openPullsForCommit(token: string, owner: string, repo: string, sha: string, signal?: AbortSignal): Promise<number[]> {
+  const pulls = await github<{ number: number; state: string }[]>(`/repos/${owner}/${repo}/commits/${sha}/pulls`, token, { signal });
   return pulls.filter((p) => p.state === "open").map((p) => p.number);
 }
 
@@ -163,11 +169,12 @@ export async function collectCheckRunPages(
 }
 
 /** Every check run GitHub reports on a commit, across pages. */
-export async function listCheckRuns(token: string, owner: string, repo: string, sha: string): Promise<CheckRunList> {
+export async function listCheckRuns(token: string, owner: string, repo: string, sha: string, signal?: AbortSignal): Promise<CheckRunList> {
   return collectCheckRunPages((page) =>
     github<{ total_count: number; check_runs: ApiCheckRun[] }>(
       `/repos/${owner}/${repo}/commits/${sha}/check-runs?per_page=${CHECK_RUNS_PER_PAGE}&page=${page}&filter=all`,
       token,
+      { signal },
     ),
   );
 }
