@@ -21,11 +21,11 @@ Owners follow the table in `AGENTS.md`. Exit checks come from the plan's schedul
 - [ ] T-011 · Dashboard: PR timeline and evidence ledger · `src/app/` · Claude
 - [ ] T-012 · Per-visitor replay of a recorded real run, and the "watch it go stale" button · `src/app/` · Claude · Test 12: public mode can't write check runs and stops at the budget cap.
 - [ ] T-013 · Sign-in, install flow and `.limpid.yml` policy loading · Claude · Exit: a friend installs it on their repo without help; record the install time for the article.
-- [ ] T-014 · Video and article · `docs/notes/` · Gemini drafts, Chintan records and publishes, Codex fact-checks the draft against the demo run and measured costs · Fill every TODO with measured numbers. Measured so far: push → gate pending 3.9 s (one sample, T-004).
+- [ ] T-014 · Video and article · `docs/notes/` · Gemini drafts, Chintan records and publishes, Codex fact-checks the draft against the demo run and measured costs · Fill every TODO with measured numbers. Measured so far (T-004, two smoke runs): the gate was first observed pending 3.9 s and 4.8 s after GitHub acknowledged the update; ledger and sign-off invalidation not yet measured.
 
 ## Done
 
-- [x] T-004 · Prove GitHub refuses the merge on the demo repo · `scripts/t004/`, demo ruleset · Claude · PR #6, reviewed by Codex. Two live runs on `limpid-gate-demo`: the merge was refused with HTTP 405 "Required status check limpid/gate is in progress"; the gate went pending 3.9 s and 4.8 s after the push. Records in `docs/proofs/`.
+- [x] T-004 · Prove GitHub refuses the merge on the demo repo · `scripts/t004/`, demo ruleset · Claude · PR #6, reviewed by Codex. Two live runs on `limpid-gate-demo`: the merge was refused with HTTP 405 "Required status check limpid/gate is in progress"; the script first observed the gate pending 3.9 s and 4.8 s after GitHub acknowledged the update. Records in `docs/proofs/`.
 - [x] T-001 · Deterministic diff scanner · `src/lib/scanner/` · Gemini · PR #1, reviewed by Claude, 13 tests.
 - [x] T-002 · Model-family registry · `src/lib/models/` · Gemini · PR #2.
 - [x] T-015 · Enforcement spike: webhook route, App client, reconcile-from-current-state gate · Claude · PR #4, reviewed by Gemini and Codex, 42 tests on main. Advisory only: keep the CI checks themselves required until T-005–T-007 land.
