@@ -15,8 +15,8 @@
 
 **Current build status (as of 2026-12-14 — guardrail for drafting T-014):**
 - **Built & merged on `main`:** Deterministic diff scanner for secrets and prompt injection (T-001), canonical Bedrock model-family registry (T-002), live GitHub merge-refusal proof on `magiccreater/limpid-gate-demo` (T-004), append-only PostgreSQL evidence ledger with Row-Level Security and immutability triggers (T-005), and idempotent webhook delivery deduplication plus a leased reconcile job queue with an 8 s webhook budget (T-006).
-- **In review:** Ledger-backed gate evaluator with server-assigned monotonic attempts, producer-scoped CI checks, versioned snapshots, and write fencing (T-007, PR #15); untrusted author-family commit hint detector (T-017, PRs #14 & #16); canonical demo authorship record (T-019, PR #18).
-- **Planned (do not claim as live until merged):** Two-family Amazon Bedrock reviewer Lambda with daily budget cap (T-008), author-family quorum enforcement (T-009), and the PR timeline / human sign-off UI (T-011).
+- **In review:** Ledger-backed gate evaluator with server-assigned monotonic attempts, producer-scoped CI checks, versioned snapshots, and write fencing (T-007, PR #15); in-app reviewer core (T-008a, PR #20); untrusted author-family commit hint detector (T-017, PRs #14 & #16); canonical demo authorship record (T-019, PR #18).
+- **Planned (do not claim as live until merged):** In-app review job queue, daily budget cap, and Amazon Bedrock Converse adapter (T-008b/c), author-family quorum enforcement (T-009), and the PR timeline / human sign-off UI (T-011).
 
 **Why GitHub's built-in "Dismiss stale pull request approvals" isn't enough:**
 1. GitHub only tracks PR reviews per commit—it cannot enforce a quorum of distinct model families or exclude the author's model family.
@@ -45,7 +45,7 @@ Limpid Gate is a new, standalone GitHub App and AWS Amplify Gen 3 web applicatio
   - Gemini caught a multi-check gate bypass in Claude's PR #4 (where one passing trusted CI check could turn `limpid/gate` green even if another required check had failed) and a stalled-worker ledger-write / head-rewind race in PR #15.
   - Claude caught a diff-parser bypass in Gemini's PR #1 (`++ package-lock.json` spoofing a lockfile header) plus a quadratic regex stall on 360 KB lines, and human-name/email false positives in Gemini's PR #16 (`jane@anthropic.com`, `jean@mistral.ai`).
   - Codex caught producer-collapsing CI checks, stale base/policy reuse, and non-atomic decision writes in PR #15, plus stalled-worker lease expiry in PR #10.
-- [ ] TODO: Link any specific AWS documentation page or community post that helped during Lambda/Bedrock integration.
+- [ ] TODO: Link any specific AWS documentation page or community post that helped during Amplify Gen 3 / Bedrock integration.
 
 ## (d) Lessons Learned and What We'd Do Differently
 
@@ -62,8 +62,8 @@ Limpid Gate is a new, standalone GitHub App and AWS Amplify Gen 3 web applicatio
 - **Amazon Bedrock (2 distinct model families per PR review):**
   - [ ] TODO: Measure exact input/output tokens and USD cost per PR review in Week 2 across Claude + Nova (or chosen pair).
   - [ ] TODO: Record daily budget cap settings and total hackathon spend from AWS Cost Explorer / `usage` table.
-- **AWS Lambda (background review worker):**
-  - [ ] TODO: Measure average duration, memory, and free-tier coverage per PR.
+- **In-app review steps (Amplify Gen 3 server compute):**
+  - [ ] TODO: Measure average review step duration within the 60 s Amplify Gen 3 server request cap and confirm free-tier compute coverage per PR.
 
 ## (f) Category
 
