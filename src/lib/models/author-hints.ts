@@ -90,7 +90,7 @@ const IDENTITY_MODEL_RULES: readonly TextFamilyRule[] = [
   },
   {
     family: "openai",
-    pattern: /\b(?:gpt-[345](?:\.\d+)?|o[134]-(?:mini|pro|preview))\b/i,
+    pattern: /\b(?:gpt-\d+(?:\.\d+)?|o[134]-(?:mini|pro|preview))\b/i,
   },
   {
     family: "amazon-nova",
@@ -238,9 +238,13 @@ function matchTextSignals(text: string, isModelTrailer: boolean): SignalMatch[] 
       add(botFamily, lower);
       continue;
     }
-    const bedrockFamily = modelFamilyOf(token);
-    if (bedrockFamily) {
-      add(bedrockFamily, token);
+    // Only parse Bedrock-style provider.model IDs in explicit model trailers;
+    // in human names/emails, domain tokens like "mistral.ai" must not match.
+    if (isModelTrailer) {
+      const bedrockFamily = modelFamilyOf(token);
+      if (bedrockFamily) {
+        add(bedrockFamily, token);
+      }
     }
   }
 

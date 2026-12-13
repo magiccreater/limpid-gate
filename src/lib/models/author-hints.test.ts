@@ -89,6 +89,33 @@ describe("detectAuthorFamilyHint", () => {
     expect(standaloneO3.family).toBe("openai");
     expect(standaloneO3.trust).toBe("untrusted");
 
+    const gpt6 = detectAuthorFamilyHint({
+      commits: [
+        {
+          message: "feat: demo commit\n\nModel: openai.gpt-6.2-sol\n",
+        },
+      ],
+    });
+    expect(gpt6.family).toBe("openai");
+    expect(gpt6.trust).toBe("untrusted");
+    expect(gpt6.evidence).toEqual([
+      {
+        family: "openai",
+        source: "commit_trailer",
+        matched: "openai.gpt-6.2-sol",
+      },
+    ]);
+
+    const gpt6Identity = detectAuthorFamilyHint({
+      commits: [
+        {
+          message: "feat: demo commit\n\nCo-Authored-By: GPT-6.2 <bot@example.com>\n",
+        },
+      ],
+    });
+    expect(gpt6Identity.family).toBe("openai");
+    expect(gpt6Identity.trust).toBe("untrusted");
+
     const generatedBy = detectAuthorFamilyHint({
       commits: [
         {
@@ -191,6 +218,15 @@ describe("detectAuthorFamilyHint", () => {
             message: "feat: update parser",
             authorName: "Jean",
             authorEmail: "jean@mistral.ai",
+          },
+        ],
+      },
+      {
+        commits: [
+          {
+            message: "docs: org note\n\nCo-Authored-By: Jean (mistral.ai) <jean@example.com>",
+            authorName: "mistral.ai",
+            authorEmail: "team@example.com",
           },
         ],
       },
