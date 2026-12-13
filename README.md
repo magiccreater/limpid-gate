@@ -70,8 +70,11 @@ GitHub needs a public HTTPS address that ends in `/api/github/webhook`.
 
 ### 4. Register a GitHub App
 
+Put the URL from step 3 in `WEBHOOK_URL` (replace the example host with yours), then run the script:
+
 ```bash
-node scripts/t004/register-app.mjs --webhook-url https://<tunnel-or-app-host>/api/github/webhook
+WEBHOOK_URL="https://example.trycloudflare.com/api/github/webhook"
+node scripts/t004/register-app.mjs --webhook-url "$WEBHOOK_URL"
 ```
 
 `--webhook-url` is required and must start with `https://`; without it the script prints its usage and exits. It serves a page at `http://127.0.0.1:3999`: open it, click **Continue to GitHub**, then **Create GitHub App**. It registers a private App with least-privilege permissions:
