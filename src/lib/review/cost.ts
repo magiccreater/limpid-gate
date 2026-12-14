@@ -13,6 +13,18 @@ export interface ModelPrice {
 
 export type PriceTable = Readonly<Record<string, ModelPrice>>;
 
+/** A low guess of characters per token, so estimates err high (diffs tokenize densely). */
+export const CHARS_PER_TOKEN = 3;
+
+/**
+ * The most a call with this prompt can be billed: every prompt character as input and the full
+ * output allowance. Used to reserve budget, and to meter a call that failed after it was sent
+ * (Bedrock may bill a timed-out or aborted call, and it returns no usage for it).
+ */
+export function worstCaseUsage(promptChars: number, maxOutputTokens: number): TokenUsage {
+  return { inputTokens: Math.ceil(promptChars / CHARS_PER_TOKEN), outputTokens: maxOutputTokens };
+}
+
 export function priceOf(prices: PriceTable, modelId: string): ModelPrice {
   const price = prices[modelId];
   if (!price || !(price.inputPerMillion >= 0) || !(price.outputPerMillion >= 0)) {

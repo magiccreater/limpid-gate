@@ -13,7 +13,8 @@
 import { backoffMs, beforeDeadline, JobDeadlineError, MAX_ATTEMPTS, PUBLISH_MARGIN_MS } from "../gate/jobs";
 import type { LedgerStore, ReviewJob } from "../ledger/store";
 import { planChunks, DEFAULT_REVIEW_LIMITS, type ReviewLimits } from "./chunk";
-import { costUsd, priceOf, type PriceTable } from "./cost";
+import { costUsd, priceOf, worstCaseUsage, type PriceTable } from "./cost";
+import { buildReviewPrompt } from "./prompt";
 import { MAX_OUTPUT_TOKENS } from "./reviewer";
 import { runModelReviews } from "./run";
 import { recordScanEvidence, SCANNER_SOURCE } from "./scan-evidence";
@@ -23,10 +24,6 @@ import type { ReviewModel, Reviewer } from "./types";
 export const REVIEW_LEASE_MS = 120_000;
 /** A drain request's review time: inside the 60 s request cap, with room to answer. */
 export const REVIEW_BUDGET_MS = 45_000;
-/** Rough characters per token for estimating a review's cost before it runs. */
-const CHARS_PER_TOKEN = 3;
-/** Prompt text around each chunk (instructions and schema), in characters. */
-const PROMPT_OVERHEAD_CHARS = 3_000;
 
 export interface ReviewConfig {
   reviewers: Reviewer[];
@@ -53,13 +50,23 @@ export interface ReviewRunResult {
   lost: number[];
 }
 
-/** The most a review of `diff` can cost: every chunk's input once per reviewer, and the full output allowance. */
+/** Prompt text around each chunk (instructions and schema), in characters: the floor of the estimate. */
+const PROMPT_OVERHEAD_CHARS = 3_000;
+
+/**
+ * The most a review of `diff` can cost: per chunk, the larger of its built prompt and the chunk plus
+ * a fixed allowance, all at worst-case tokens, with the full output allowance, once per reviewer.
+ * A sent call that fails is metered at its built prompt's worst case, so it never exceeds this.
+ */
 export function estimateReviewCost(diff: string, reviewers: Reviewer[], prices: PriceTable, limits: ReviewLimits = DEFAULT_REVIEW_LIMITS): number {
   const plan = planChunks(diff, limits);
   if (plan.kind !== "ok") return 0; // too large: no model is called
-  const inputTokens = Math.ceil((diff.length + PROMPT_OVERHEAD_CHARS * plan.chunks.length) / CHARS_PER_TOKEN);
-  const outputTokens = MAX_OUTPUT_TOKENS * plan.chunks.length;
-  return reviewers.reduce((sum, r) => sum + costUsd({ inputTokens, outputTokens }, priceOf(prices, r.modelId)), 0);
+  const promptChars = plan.chunks.reduce((sum, chunk) => {
+    const prompt = buildReviewPrompt(chunk, plan.chunks.length);
+    return sum + Math.max(prompt.system.length + prompt.user.length, chunk.text.length + PROMPT_OVERHEAD_CHARS);
+  }, 0);
+  const usage = worstCaseUsage(promptChars, MAX_OUTPUT_TOKENS * plan.chunks.length);
+  return reviewers.reduce((sum, r) => sum + costUsd(usage, priceOf(prices, r.modelId)), 0);
 }
 
 const utcDay = (d: Date) => d.toISOString().slice(0, 10);

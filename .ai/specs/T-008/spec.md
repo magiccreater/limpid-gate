@@ -140,3 +140,52 @@ Converged 2026-12-14 (Claude).
   - dropping the write guard;
   - never queueing the review.
 - Not verified here: whether a drain request keeps running after the webhook stops waiting for it on Amplify. That's for T-008c's live run. A scheduled drain call is the backstop.
+
+---
+
+# T-008c · The Bedrock reviewer client
+
+## What
+- **Dependency:** `@aws-sdk/client-bedrock-runtime` (Chintan approved it on 2026-12-14). Credentials come from the SDK's default chain: the environment's role when deployed, the local profile otherwise.
+- **Adapter** (`src/lib/review/bedrock.ts`): one Converse request per chunk. The system prompt is the instructions, the user turn is the diff, `maxTokens` is the output cap, `temperature` is 0, and the call's abort signal is passed through. The SDK makes no retries (`maxAttempts: 1`), because a retry would bill again and every call has its own deadline.
+- **Wiring:** `reviewConfig` builds the client only when reviewers are configured and `BEDROCK_REGION` is set. The app's Bedrock integration `reviewer_models` sets that variable: it is connected to preview, covers every model, and has no `--arn`.
+- **Metering:**
+  - A reply without token usage is refused.
+  - A call that was sent and then failed or timed out is metered at its prompt's worst case, because Bedrock may still bill it.
+  - A call that was never sent (aborted first) costs nothing.
+  - The budget estimate is the larger of each chunk's built prompt and the chunk plus 3,000 characters. So a review where every call fails at its worst case still fits inside the reservation.
+
+## Acceptance criteria
+- AC-201: one Converse request carries the system prompt, the user turn, the output cap, temperature 0 and the abort signal.
+- AC-202: text split across content blocks is joined before parsing.
+- AC-203: a refused call (no access, throttled) is an error, never a pass, and is metered at its worst case.
+- AC-204: a reply without token usage is refused.
+- AC-205: a reply cut off at the output cap is an error, and its real usage is metered.
+- AC-206: a call that times out is aborted and metered at its worst case. One never sent costs nothing and calls nothing.
+- AC-207: the reserved budget covers every reviewer's calls failing at their worst case, including diffs that touch many files.
+- AC-208: the client is built in `BEDROCK_REGION` only when reviewers are configured.
+- AC-209: demo v3 passes with two Bedrock families approving. If one family is refused, the gate stays closed, the reservation is released, and the refused call is metered.
+
+## Live access (2026-12-14, the Limpid AWS account, ap-southeast-2)
+- One tiny Converse call per allow-listed model. None could be called:
+  - The Anthropic, OpenAI, xAI and Moonshot models gave `AccessDeniedException` ("not available for this account").
+  - The Amazon Nova models gave `ThrottlingException` ("Too many tokens per day").
+- The cause is the account's AWS Free plan. Every Nova "tokens per day" quota is 0 and not adjustable.
+- Blocked until the account is on a paid plan (Chintan's decision). Nothing in T-008c changes when it is: set the variables, deploy preview, and run the live check.
+
+## Convergence
+Converged 2026-12-14 (Claude), except for the live run.
+- Tests: `src/lib/review/bedrock.test.ts` (9). All 149 unit tests pass, and lint, typecheck and build are clean.
+- Mutation check: each of these fails the matching tests:
+  - accepting replies without usage;
+  - leaving failed calls unmetered;
+  - sending calls that were already aborted;
+  - an estimate without the built prompt;
+  - building a client with no reviewers;
+  - dropping the abort signal.
+- Still to do after the plan change:
+  - set `LIMPID_REVIEWER_MODELS`, `LIMPID_MODEL_PRICES` (from the Bedrock pricing page) and `LIMPID_DRAIN_SECRET` on preview;
+  - deploy preview;
+  - measure real cost on the demo PRs;
+  - check that the drain request keeps running after the webhook's kick;
+  - add the scheduled drain backstop.
