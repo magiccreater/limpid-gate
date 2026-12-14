@@ -18,39 +18,45 @@ const MAX_MATCHED_CHARS = 200;
  * Multi-model coding harnesses (e.g. copilot-swe-agent[bot]) and non-AI bots
  * (dependabot[bot], renovate[bot], github-actions[bot], web-flow) are
  * intentionally omitted so we never guess a wrong family.
+ *
+ * Uses a Map (never plain-object indexing) so inherited Object.prototype keys
+ * like "constructor" or "toString" can never match.
  */
-const SINGLE_FAMILY_BOT_LOGINS: Readonly<Record<string, ModelFamily>> = {
-  "claude[bot]": "anthropic",
-  "claude-code[bot]": "anthropic",
-  "anthropic-claude[bot]": "anthropic",
-  "codex[bot]": "openai",
-  "openai-codex[bot]": "openai",
-  "chatgpt-codex-connector[bot]": "openai",
-  "gemini-code-assist[bot]": "google",
-  "google-gemini[bot]": "google",
-  "google-labs-jules[bot]": "google",
-  "mistral-code[bot]": "mistral",
-  "devstral[bot]": "mistral",
-  "qwen-coder[bot]": "qwen",
-  "deepseek-coder[bot]": "deepseek",
-  "grok-code[bot]": "xai",
-};
+const SINGLE_FAMILY_BOT_LOGINS = new Map<string, ModelFamily>([
+  ["claude[bot]", "anthropic"],
+  ["claude-code[bot]", "anthropic"],
+  ["anthropic-claude[bot]", "anthropic"],
+  ["codex[bot]", "openai"],
+  ["openai-codex[bot]", "openai"],
+  ["chatgpt-codex-connector[bot]", "openai"],
+  ["gemini-code-assist[bot]", "google"],
+  ["google-gemini[bot]", "google"],
+  ["google-labs-jules[bot]", "google"],
+  ["mistral-code[bot]", "mistral"],
+  ["devstral[bot]", "mistral"],
+  ["qwen-coder[bot]", "qwen"],
+  ["deepseek-coder[bot]", "deepseek"],
+  ["grok-code[bot]", "xai"],
+]);
 
 /**
  * Explicit AI agent email addresses used in git author/committer or
  * Co-Authored-By trailers. Generic corporate domains (e.g. @anthropic.com,
  * @openai.com, @mistral.ai, @google.com, @amazon.com, @meta.com) are
  * intentionally excluded so human engineers are never misclassified.
+ *
+ * Uses a Map (never plain-object indexing) so inherited Object.prototype keys
+ * can never match.
  */
-const SINGLE_FAMILY_EMAILS: Readonly<Record<string, ModelFamily>> = {
-  "noreply@anthropic.com": "anthropic",
-  "claude@anthropic.com": "anthropic",
-  "codex@openai.com": "openai",
-  "noreply@openai.com": "openai",
-  "gemini-code-assist@google.com": "google",
-  "gemini@google.com": "google",
-  "jules@google.com": "google",
-};
+const SINGLE_FAMILY_EMAILS = new Map<string, ModelFamily>([
+  ["noreply@anthropic.com", "anthropic"],
+  ["claude@anthropic.com", "anthropic"],
+  ["codex@openai.com", "openai"],
+  ["noreply@openai.com", "openai"],
+  ["gemini-code-assist@google.com", "google"],
+  ["gemini@google.com", "google"],
+  ["jules@google.com", "google"],
+]);
 
 /**
  * Trailer keys (lowercased) inspected for model/agent family hints.
@@ -193,7 +199,7 @@ function matchBotLogin(login: string | null | undefined): ModelFamily | null {
   if (!normalized) {
     return null;
   }
-  return SINGLE_FAMILY_BOT_LOGINS[normalized] ?? null;
+  return SINGLE_FAMILY_BOT_LOGINS.get(normalized) ?? null;
 }
 
 /**
@@ -228,12 +234,12 @@ function matchTextSignals(text: string, isModelTrailer: boolean): SignalMatch[] 
       continue;
     }
     const lower = token.toLowerCase();
-    const emailFamily = SINGLE_FAMILY_EMAILS[lower];
+    const emailFamily = SINGLE_FAMILY_EMAILS.get(lower);
     if (emailFamily) {
       add(emailFamily, lower);
       continue;
     }
-    const botFamily = SINGLE_FAMILY_BOT_LOGINS[lower];
+    const botFamily = SINGLE_FAMILY_BOT_LOGINS.get(lower);
     if (botFamily) {
       add(botFamily, lower);
       continue;
@@ -281,12 +287,17 @@ interface ParsedTrailer {
 }
 
 const TRAILER_LINE_RE = /^([A-Za-z][A-Za-z0-9-]*):[ \t]+(.+)$/;
+const CONTINUATION_LINE_RE = /^[ \t]+(.+)$/;
 
 /**
- * Extract trailing git trailers from the end of a commit message.
- * Only inspects contiguous `Key: Value` lines at the end of the message
- * (ignoring trailing blank lines), and never treats the subject line (line 0)
- * as a trailer.
+ * Extract git trailers from the final trailer paragraph of a commit message,
+ * matching `git interpret-trailers --parse`:
+ * - Requires a blank line separating the trailer paragraph from the commit
+ *   subject/body (so line 0 and prose-attached lines are never trailers).
+ * - Supports RFC-822 / git folded continuation lines (indented with space/tab).
+ * - If any non-blank line in the final paragraph is neither a `Key: Value`
+ *   trailer nor a continuation of a preceding trailer, the paragraph is treated
+ *   as body prose and no trailers are returned.
  */
 function extractTrailingTrailers(message: string): ParsedTrailer[] {
   if (typeof message !== "string" || !message) {
@@ -307,15 +318,29 @@ function extractTrailingTrailers(message: string): ParsedTrailer[] {
     return [];
   }
 
+  // Locate the blank line preceding the final paragraph.
+  let blankIdx = end;
+  while (blankIdx >= 0 && lines[blankIdx].trim() !== "") {
+    blankIdx--;
+  }
+  if (blankIdx < 0) {
+    // No blank line before the final paragraph (only subject/body without a trailer block).
+    return [];
+  }
+
   const trailers: ParsedTrailer[] = [];
-  for (let i = end; i >= 1; i--) {
-    const line = lines[i].trim();
-    if (line === "") {
-      break;
+  for (let i = blankIdx + 1; i <= end; i++) {
+    const rawLine = lines[i];
+    const continuation = CONTINUATION_LINE_RE.exec(rawLine);
+    if (continuation && trailers.length > 0) {
+      const prev = trailers[trailers.length - 1];
+      prev.value = `${prev.value} ${continuation[1].trim()}`;
+      continue;
     }
-    const match = TRAILER_LINE_RE.exec(line);
+    const match = TRAILER_LINE_RE.exec(rawLine.trim());
     if (!match) {
-      break;
+      // Final paragraph contains non-trailer prose; reject the whole block.
+      return [];
     }
     trailers.push({
       key: match[1].toLowerCase(),
@@ -323,7 +348,7 @@ function extractTrailingTrailers(message: string): ParsedTrailer[] {
     });
   }
 
-  return trailers.reverse();
+  return trailers;
 }
 
 /**

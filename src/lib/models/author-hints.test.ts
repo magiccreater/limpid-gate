@@ -49,6 +49,24 @@ describe("detectAuthorFamilyHint", () => {
     });
     expect(claudeShort.family).toBe("anthropic");
     expect(claudeShort.trust).toBe("untrusted");
+
+    // Folded/indented continuation lines in a git trailer block (matching git interpret-trailers)
+    const folded = detectAuthorFamilyHint({
+      commits: [
+        {
+          message: "feat: folded trailer\n\nCo-Authored-By: OpenAI Codex\n  <codex@openai.com>\n",
+        },
+      ],
+    });
+    expect(folded.family).toBe("openai");
+    expect(folded.trust).toBe("untrusted");
+    expect(folded.evidence).toEqual([
+      {
+        family: "openai",
+        source: "co_authored_by",
+        matched: "codex@openai.com",
+      },
+    ]);
   });
 
   it("detects explicit model/agent commit trailers including Bedrock model IDs and standalone o3", () => {
@@ -227,6 +245,35 @@ describe("detectAuthorFamilyHint", () => {
             message: "docs: org note\n\nCo-Authored-By: Jean (mistral.ai) <jean@example.com>",
             authorName: "mistral.ai",
             authorEmail: "team@example.com",
+          },
+        ],
+      },
+      // Regression tests from Codex's review of #16 (Object.prototype property names)
+      {
+        prAuthorLogin: "constructor",
+        commits: [
+          {
+            message: "fix: constructor initialization",
+            authorName: "Constructor",
+            authorEmail: "toString",
+            committerLogin: "__proto__",
+            committerName: "valueOf",
+            committerEmail: "hasOwnProperty",
+          },
+        ],
+      },
+      {
+        commits: [
+          {
+            message: "fix: prototype guard\n\nCo-Authored-By: Constructor <toString>\nModel: __proto__",
+          },
+        ],
+      },
+      // Prose directly followed by a Model: line without a blank line is NOT a git trailer block
+      {
+        commits: [
+          {
+            message: "feat: explain config\n\nThis paragraph describes the setting:\nModel: openai.gpt-6.2-sol",
           },
         ],
       },
