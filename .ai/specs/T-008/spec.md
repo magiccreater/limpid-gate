@@ -50,6 +50,8 @@ Gen 3 has no serverless functions, and a server request is capped at 60 s. So re
 - AC-007 (FR-007): with the deadline passing after the first of two chunks, the attempt is `error`.
 - AC-008 (FR-008): cost equals tokens times price, and an unknown price is refused.
 - AC-009 (FR-009): the demo v2 diff records a blocking `secret_scan` and a `pattern_scan` with the injection finding; v1 and v3 are clean.
+- AC-010: every added or removed line inside a hunk counts toward the line limit, including content that starts with `++` or `--`. Only the file header's `+++`/`---` lines are headers (Codex P1 on #20).
+- AC-011: a review cancelled before it starts never calls the model, and a reply that lands as it is cancelled is not accepted. Both are `error` (Codex P1 on #20).
 
 ## Non-functional
 - Each chunk call is bounded (default 25 s), and both reviewers run in parallel, so one step fits well inside the 60 s request limit.

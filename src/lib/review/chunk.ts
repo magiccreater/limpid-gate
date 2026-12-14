@@ -32,19 +32,34 @@ export type ChunkPlan =
   | { kind: "ok"; chunks: DiffChunk[]; files: number; changedLines: number }
   | { kind: "too_large"; reason: string; files: number; changedLines: number };
 
-function pathOf(section: string): string {
-  const plus = /^\+\+\+ (?:b\/)?(.+)$/m.exec(section);
-  if (plus && plus[1] !== "/dev/null") return plus[1].trim();
-  const minus = /^--- (?:a\/)?(.+)$/m.exec(section);
-  if (minus && minus[1] !== "/dev/null") return minus[1].trim();
-  const header = /^diff --git a\/(\S+) b\/(\S+)/m.exec(section);
-  return header ? header[2] : "(unknown)";
+/** The file header: everything before the first hunk. `+++`/`---` lines after it are content, not headers. */
+function headerOf(section: string): string {
+  const hunk = /^@@/m.exec(section);
+  return hunk ? section.slice(0, hunk.index) : section;
 }
 
+function pathOf(section: string): string {
+  const header = headerOf(section);
+  const plus = /^\+\+\+ (?:b\/)?(.+)$/m.exec(header);
+  if (plus && plus[1] !== "/dev/null") return plus[1].trim();
+  const minus = /^--- (?:a\/)?(.+)$/m.exec(header);
+  if (minus && minus[1] !== "/dev/null") return minus[1].trim();
+  const git = /^diff --git a\/(\S+) b\/(\S+)/m.exec(header);
+  return git ? git[2] : "(unknown)";
+}
+
+/**
+ * Every added or removed line inside a hunk, including content that itself starts with `++` or `--`.
+ * A section with no hunk header (not GitHub's format) counts every +/- line except `+++ `/`--- ` headers.
+ */
 function changedLinesOf(section: string): number {
+  const hasHunks = /^@@/m.test(section);
   let n = 0;
+  let inHunk = !hasHunks;
   for (const line of section.split("\n")) {
-    if ((line.startsWith("+") && !line.startsWith("+++")) || (line.startsWith("-") && !line.startsWith("---"))) n++;
+    if (line.startsWith("@@")) inHunk = true;
+    else if (!hasHunks && (line.startsWith("+++ ") || line.startsWith("--- "))) continue;
+    else if (inHunk && (line.startsWith("+") || line.startsWith("-"))) n++;
   }
   return n;
 }
