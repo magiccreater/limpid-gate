@@ -13,16 +13,17 @@ export interface ModelPrice {
 
 export type PriceTable = Readonly<Record<string, ModelPrice>>;
 
-/** A low guess of characters per token, so estimates err high (diffs tokenize densely). */
-export const CHARS_PER_TOKEN = 3;
+/** Tokens a provider may add around a prompt (role markers, chat template), per call. */
+export const CALL_OVERHEAD_TOKENS = 256;
 
 /**
- * The most a call with this prompt can be billed: every prompt character as input and the full
- * output allowance. Used to reserve budget, and to meter a call that failed after it was sent
- * (Bedrock may bill a timed-out or aborted call, and it returns no usage for it).
+ * The most tokens one call can be billed for. Input: the prompt's UTF-8 bytes plus the per-call
+ * allowance, since the reviewers' tokenizers (byte-level BPE, or byte fallback) never produce more
+ * tokens than bytes. Output: the maxTokens the provider enforces. Reservations use this, so the
+ * actual cost of a review can't exceed what it reserved; a call sent but never answered is metered at it.
  */
-export function worstCaseUsage(promptChars: number, maxOutputTokens: number): TokenUsage {
-  return { inputTokens: Math.ceil(promptChars / CHARS_PER_TOKEN), outputTokens: maxOutputTokens };
+export function callTokenBound(system: string, user: string, maxOutputTokens: number): TokenUsage {
+  return { inputTokens: Buffer.byteLength(system, "utf8") + Buffer.byteLength(user, "utf8") + CALL_OVERHEAD_TOKENS, outputTokens: maxOutputTokens };
 }
 
 export function priceOf(prices: PriceTable, modelId: string): ModelPrice {

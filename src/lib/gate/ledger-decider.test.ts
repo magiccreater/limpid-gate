@@ -165,6 +165,48 @@ describe("reconcile over the ledger (T-007)", () => {
     expect((await evidenceOf(1)).map((e) => e.source)).toEqual(["lint", "verify"]);
   });
 
+  it("test_ac_013: returning to an earlier policy (A → B → A) starts a new generation; A's old pass does not come back (Codex P1)", async () => {
+    const strict = policyFromTrusted([{ appId: CI, name: "verify" }, { appId: CI, name: "lint" }]);
+    const { store, gh, run, tick, evidenceOf } = setup();
+    gh.ci("verify", "completed", "success");
+    expect((await run()).verdict).toBe("pass");
+    tick();
+    expect((await run(strict)).verdict).toBe("pending");
+    tick();
+    expect((await run()).verdict).toBe("pending"); // back to A: the old run predates this activation
+    expect(store.revisions).toHaveLength(3);
+    expect(store.revisions[2].id).not.toBe(store.revisions[0].id);
+    expect(store.revisions[2].policyVersion).toBe(store.revisions[0].policyVersion);
+    expect(await evidenceOf(2)).toEqual([]);
+    expect((await run()).verdict).toBe("pending"); // observing A again is idempotent: same generation
+    expect(store.revisions).toHaveLength(3);
+    tick();
+    gh.ci("verify", "completed", "success");
+    expect((await run()).verdict).toBe("pass");
+    expect((await evidenceOf(2)).map((e) => e.source)).toEqual(["verify"]);
+  });
+
+  it("test_ac_013: returning to an earlier base on the same head (A → B → A) also starts over (Codex P1)", async () => {
+    const { store, gh, run, tick } = setup();
+    gh.ci("verify", "completed", "success");
+    expect((await run()).verdict).toBe("pass");
+    tick();
+    gh.pull.baseSha = BASE2;
+    expect((await run()).verdict).toBe("pending");
+    tick();
+    gh.pull.baseSha = BASE;
+    expect((await run()).verdict).toBe("pending");
+    expect(store.revisions.map((r) => r.baseSha)).toEqual([BASE, BASE2, BASE]);
+  });
+
+  it("syncing the current tuple again reuses its revision", async () => {
+    const store = new MemoryLedgerStore();
+    const first = await store.syncRevision(revisionInput());
+    const again = await store.syncRevision(revisionInput());
+    expect(again).toEqual(first);
+    expect(store.revisions).toHaveLength(1);
+  });
+
   it("test_ac_007: an unchanged re-evaluation appends no decision; a change appends exactly one", async () => {
     const { store, gh, run } = setup();
     gh.ci("verify", "in_progress", null);

@@ -30,6 +30,7 @@ export function canonicalPolicyJson(policy: GatePolicy): string {
   const checks = [...new Map(policy.requiredCiChecks.map((c) => [`${c.appId}:${c.name}`, { appId: c.appId, name: c.name }])).values()].sort(
     (a, b) => a.appId - b.appId || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
   );
+  const reviewerModels = [...new Set(policy.reviewerModels ?? [])].sort();
   return JSON.stringify({
     v: 1,
     requiredCiChecks: checks,
@@ -37,6 +38,8 @@ export function canonicalPolicyJson(policy: GatePolicy): string {
     patternScan: policy.patternScan,
     minModelFamilies: policy.minModelFamilies,
     humanSignoff: policy.humanSignoff,
+    // Only when set, so a policy without reviewers keeps its version.
+    ...(reviewerModels.length > 0 ? { reviewerModels } : {}),
   });
 }
 
@@ -54,11 +57,14 @@ export function policyFromTrusted(trusted: GatePolicy["requiredCiChecks"]): Gate
  * The webhook's policy once reviewers are configured (T-008b): the trusted CI checks, the secret scan
  * blocking, risky patterns shown as warnings, and one passing review per configured reviewer family.
  * With no reviewers it is `policyFromTrusted`, so nothing changes until LIMPID_REVIEWER_MODELS is set.
+ * `reviewerModels` binds the policy to the configured models: replacing one changes the policy version
+ * (a new revision, so a new review), and only those models' reviews count.
  */
-export function policyFromConfig(trusted: GatePolicy["requiredCiChecks"], reviewerCount: number): GatePolicy {
+export function policyFromConfig(trusted: GatePolicy["requiredCiChecks"], reviewerCount: number, reviewerModels?: string[]): GatePolicy {
   const base = policyFromTrusted(trusted);
   if (reviewerCount <= 0) return base;
-  return { ...base, secretScan: "block", patternScan: "warn", minModelFamilies: reviewerCount };
+  const policy: GatePolicy = { ...base, secretScan: "block", patternScan: "warn", minModelFamilies: reviewerCount };
+  return reviewerModels && reviewerModels.length > 0 ? { ...policy, reviewerModels: [...reviewerModels] } : policy;
 }
 
 /** Whether a revision under this policy needs the scanner or model reviewers to run. */

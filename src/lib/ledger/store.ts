@@ -139,6 +139,13 @@ export interface ReviewQueue {
   reserveReviewBudget(installationId: number, day: string, amountUsd: number, capUsd: number): Promise<boolean>;
   /** Releases a reservation and records the actual cost. */
   settleReviewSpend(installationId: number, day: string, reservedUsd: number, actualUsd: number): Promise<void>;
+  /**
+   * Reserves `amountUsd` for the leased job under the cap and records the reservation on the job; returns its id,
+   * or null over the cap. A reservation the job still holds (its last run died) is counted as spent first.
+   */
+  reserveJobBudget(job: ReviewJob, day: string, amountUsd: number, capUsd: number): Promise<string | null>;
+  /** Settles that reservation with the actual cost, at most once; false if it was already settled or spent. */
+  settleJobSpend(jobId: number, reservationId: string, actualUsd: number): Promise<boolean>;
 }
 
 export interface LedgerStore extends GateLedger, ReviewQueue {
@@ -209,6 +216,7 @@ function toEvidence(e: { kind: EvidenceKind; source: string; producerAppId: numb
     status: e.status,
     blockingCount: e.blockingCount,
     modelFamily: e.kind === "model_review" && e.modelId ? modelFamilyOf(e.modelId) : null,
+    modelId: e.kind === "model_review" ? e.modelId : null,
     counts: e.counts,
   };
 }
@@ -241,9 +249,11 @@ export class MemoryLedgerStore implements LedgerStore {
     const prKey = `${input.githubInstallationId}:${input.githubRepoId}:${input.prNumber}`;
     if (!this.prs.has(prKey)) this.prs.set(prKey, { id: this.nextRow++, version: 0, currentRevision: null });
     const pr = this.prs.get(prKey)!;
-    let rev = this.revisions.find(
-      (r) => r.prId === pr.id && r.headSha === input.headSha && r.baseSha === input.baseSha && r.policyVersion === input.policyVersion,
-    );
+    // Reuse the current revision only if it is this tuple; a tuple that was current before gets a new generation,
+    // so its old evidence and sign-offs don't come back.
+    const current = this.revisions.find((r) => r.id === pr.currentRevision);
+    let rev =
+      current && current.headSha === input.headSha && current.baseSha === input.baseSha && current.policyVersion === input.policyVersion ? current : undefined;
     if (!rev) {
       rev = { ...input, id: this.nextRow++, prId: pr.id, createdAt: this.clock() };
       this.revisions.push(rev);
@@ -327,7 +337,17 @@ export class MemoryLedgerStore implements LedgerStore {
     return "appended";
   }
 
-  reviewJobs: { id: number; revisionId: number; status: "pending" | "done" | "dead"; attempts: number; nextAttemptAt: Date; leaseUntil: Date | null; leaseToken: string | null; lastError: string | null }[] = [];
+  reviewJobs: {
+    id: number;
+    revisionId: number;
+    status: "pending" | "done" | "dead";
+    attempts: number;
+    nextAttemptAt: Date;
+    leaseUntil: Date | null;
+    leaseToken: string | null;
+    lastError: string | null;
+    reservation?: { id: string; usd: number; key: string } | null;
+  }[] = [];
   spend = new Map<string, { costUsd: number; reservedUsd: number; reviews: number }>();
   /** The installation row id per GitHub installation id, as Postgres assigns them. */
   private installationIds = new Map<number, number>();
@@ -404,6 +424,32 @@ export class MemoryLedgerStore implements LedgerStore {
     s.reservedUsd = Math.max(s.reservedUsd - reservedUsd, 0);
     s.costUsd += actualUsd;
     s.reviews += 1;
+  }
+
+  private releaseReservation(j: MemoryLedgerStore["reviewJobs"][number], actualUsd: number) {
+    const r = j.reservation!;
+    const s = this.spend.get(r.key)!;
+    s.reservedUsd = Math.max(s.reservedUsd - r.usd, 0);
+    s.costUsd += actualUsd;
+    s.reviews += 1;
+    j.reservation = null;
+  }
+
+  async reserveJobBudget(job: ReviewJob, day: string, amountUsd: number, capUsd: number) {
+    const j = this.reviewJobs.find((x) => x.id === job.id);
+    if (!j || j.status !== "pending" || j.leaseToken !== job.leaseToken) throw new Error(`review job ${job.id} is not leased by this runner`);
+    if (j.reservation) this.releaseReservation(j, j.reservation.usd); // a dead run's reservation counts as spent
+    const key = `${job.installationId}:${day}`;
+    if (!(await this.reserveReviewBudget(job.installationId, day, amountUsd, capUsd))) return null;
+    j.reservation = { id: randomUUID(), usd: amountUsd, key };
+    return j.reservation.id;
+  }
+
+  async settleJobSpend(jobId: number, reservationId: string, actualUsd: number) {
+    const j = this.reviewJobs.find((x) => x.id === jobId);
+    if (!j?.reservation || j.reservation.id !== reservationId) return false;
+    this.releaseReservation(j, actualUsd);
+    return true;
   }
 
   async claimDelivery(deliveryId: string, event: string): Promise<DeliveryClaim> {
@@ -731,4 +777,16 @@ export class PostgresLedgerStore implements LedgerStore {
     const { error } = await this.db.rpc("limpid_settle_review_spend", { p_installation: installationId, p_day: day, p_reserved: reservedUsd, p_actual: actualUsd });
     check(error, "settle review spend");
   }
+  async reserveJobBudget(job: ReviewJob, day: string, amountUsd: number, capUsd: number) {
+    const { data, error } = await this.db.rpc("limpid_reserve_review_job", { p_job: job.id, p_token: job.leaseToken, p_day: day, p_amount: amountUsd, p_cap: capUsd });
+    check(error, "reserve review job budget");
+    return typeof data === "string" && data ? data : null;
+  }
+
+  async settleJobSpend(jobId: number, reservationId: string, actualUsd: number) {
+    const { data, error } = await this.db.rpc("limpid_settle_review_job", { p_job: jobId, p_reservation: reservationId, p_actual: actualUsd });
+    check(error, "settle review job spend");
+    return Boolean(data);
+  }
+
 }

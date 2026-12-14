@@ -97,7 +97,9 @@ export const evaluateGate: EvaluateGate = ({ policy, evidence, signedOff }): Gat
   // Model reviews: any failed latest review fails; the rest must reach the family quorum.
   let familiesPassed = 0;
   if (policy.minModelFamilies > 0) {
-    const reviews = ofKind("model_review");
+    // With configured reviewers, a review by any other model (e.g. one since replaced) doesn't count.
+    const allowed = policy.reviewerModels && policy.reviewerModels.length > 0 ? new Set(policy.reviewerModels) : null;
+    const reviews = ofKind("model_review").filter((e) => !allowed || (e.modelId != null && allowed.has(e.modelId)));
     const passedFamilies = new Set<string>();
     for (const e of reviews) {
       judge(e, true);

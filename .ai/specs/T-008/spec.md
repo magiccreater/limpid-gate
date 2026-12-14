@@ -50,6 +50,8 @@ Gen 3 has no serverless functions, and a server request is capped at 60 s. So re
 - AC-007 (FR-007): with the deadline passing after the first of two chunks, the attempt is `error`.
 - AC-008 (FR-008): cost equals tokens times price, and an unknown price is refused.
 - AC-009 (FR-009): the demo v2 diff records a blocking `secret_scan` and a `pattern_scan` with the injection finding; v1 and v3 are clean.
+- AC-010: every added or removed line inside a hunk counts toward the line limit, including content that starts with `++` or `--`. Only the file header's `+++`/`---` lines are headers (Codex P1 on #20).
+- AC-011: a review cancelled before it starts never calls the model, and a reply that lands as it is cancelled is not accepted. Both are `error` (Codex P1 on #20).
 
 ## Non-functional
 - Each chunk call is bounded (default 25 s), and both reviewers run in parallel, so one step fits well inside the 60 s request limit.
@@ -129,6 +131,11 @@ Converged 2026-12-14 (Claude), for part a.
   - anon is refused on the tables and helpers;
   - there is one job per revision, and only the lease holder records an outcome;
   - concurrent reservations never exceed the cap, and settling releases the reservation.
+- AC-114 (Codex P1 on #21): the policy names the configured reviewer models, so replacing one (same count) changes the policy version: a new revision, pending, with its own review job. Only reviews by the named models count.
+- AC-115 (Codex P1): a job stopped by the budget is retried at the next UTC day without using an attempt, and then runs.
+- AC-116: a review whose bound is larger than the whole daily cap records why and is not retried.
+- AC-117 (Codex P1): the cap is hard. A review reserves its bound: per call, the prompt's UTF-8 bytes plus 256 tokens in, `maxTokens` out (a tokenizer never makes more tokens than bytes). So actual spend never exceeds the reservation, even when every call is sent and never answered (those are metered at the bound). A run that breaks off part-way settles at the bound.
+- AC-118 (Postgres, migration `20261214025000_review_budget_hard_cap.sql`): reservations are recorded on their job with an id. Settling is keyed by that id and happens at most once. A run that died after reserving has its reservation counted as spent by the job's next run. anon can't call the helpers.
 
 ## Convergence
 Converged 2026-12-14 (Claude).
@@ -151,18 +158,18 @@ Converged 2026-12-14 (Claude).
 - **Wiring:** `reviewConfig` builds the client only when reviewers are configured and `BEDROCK_REGION` is set. The app's Bedrock integration `reviewer_models` sets that variable: it is connected to preview, covers every model, and has no `--arn`.
 - **Metering:**
   - A reply without token usage is refused.
-  - A call that was sent and then failed or timed out is metered at its prompt's worst case, because Bedrock may still bill it.
+  - A call that was sent and then failed or timed out is metered at its token bound (from T-008b's hard cap), because Bedrock may still bill it.
   - A call that was never sent (aborted first) costs nothing.
-  - The budget estimate is the larger of each chunk's built prompt and the chunk plus 3,000 characters. So a review where every call fails at its worst case still fits inside the reservation.
+  - The reservation is T-008b's bound (each chunk's built prompt in UTF-8 bytes plus 256 tokens, and `maxTokens`), so a review where every call fails still fits inside it.
 
 ## Acceptance criteria
 - AC-201: one Converse request carries the system prompt, the user turn, the output cap, temperature 0 and the abort signal.
 - AC-202: text split across content blocks is joined before parsing.
-- AC-203: a refused call (no access, throttled) is an error, never a pass, and is metered at its worst case.
+- AC-203: a refused call (no access, throttled) is an error, never a pass, and is metered at its token bound.
 - AC-204: a reply without token usage is refused.
 - AC-205: a reply cut off at the output cap is an error, and its real usage is metered.
-- AC-206: a call that times out is aborted and metered at its worst case. One never sent costs nothing and calls nothing.
-- AC-207: the reserved budget covers every reviewer's calls failing at their worst case, including diffs that touch many files.
+- AC-206: a call that times out is aborted and metered at its token bound. One never sent costs nothing and calls nothing.
+- AC-207: the reserved budget covers every reviewer's calls failing at their bound, including diffs that touch many files.
 - AC-208: the client is built in `BEDROCK_REGION` only when reviewers are configured.
 - AC-209: demo v3 passes with two Bedrock families approving. If one family is refused, the gate stays closed, the reservation is released, and the refused call is metered.
 
@@ -180,7 +187,7 @@ Converged 2026-12-14 (Claude), except for the live run.
   - accepting replies without usage;
   - leaving failed calls unmetered;
   - sending calls that were already aborted;
-  - an estimate without the built prompt;
+  - an estimate without the built prompt (checked again after the T-008b fix);
   - building a client with no reviewers;
   - dropping the abort signal.
 - Still to do after the plan change:

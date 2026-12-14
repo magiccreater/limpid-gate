@@ -184,6 +184,34 @@ describe.skipIf(!RUN)("T-007 gate ledger (local stack)", () => {
     expect(evaluateGate({ policy, evidence, signedOff: false }).decision).toBe("fail");
   });
 
+  it("test_ac_013: returning to an earlier tuple (A → B → A) is a new generation with none of A's evidence; the current one stays idempotent (Codex P1)", async () => {
+    const input = revisionInput();
+    const a = await store.syncRevision(input);
+    await store.recordCiRun(a.revisionId, { source: "verify", producerAppId: CI, checkRunId: 1, status: "pass" });
+    const b = await store.syncRevision({ ...input, policyVersion: version() });
+    const back = await store.syncRevision(input);
+    expect(new Set([a.revisionId, b.revisionId, back.revisionId]).size).toBe(3);
+    expect(back.eligibleSince).toBeInstanceOf(Date);
+    expect((await store.snapshot(back.revisionId)).evidence).toEqual([]);
+    expect((await store.snapshot(back.revisionId)).current).toBe(true);
+    expect((await store.snapshot(a.revisionId)).current).toBe(false);
+    expect(await store.syncRevision(input)).toEqual(back);
+  });
+
+  it("test_ac_013: reconcile over Postgres: a policy reverted to A needs fresh CI (Codex P1)", async () => {
+    const ref = { githubInstallationId: randomInt(1, 2 ** 40), owner: "acme", repo: "demo" };
+    const gh = new FakeGitHub({ number: 1, state: "open", headSha: sha(), isFork: false, baseSha: sha(), baseRepoId: randomInt(1, 2 ** 40) });
+    const verify = policyFromTrusted([{ appId: CI, name: "verify" }]);
+    const strict = policyFromTrusted([{ appId: CI, name: "verify" }, { appId: CI, name: "lint" }]);
+    const run = (p = verify) => reconcileGate(gh, 1, ledgerDecider(store, ref, p), 777);
+    gh.ci("verify", "completed", "success", CI, new Date(Date.now() - 60_000));
+    expect((await run()).verdict).toBe("pass");
+    expect((await run(strict)).verdict).toBe("pending");
+    expect((await run()).verdict).toBe("pending");
+    gh.ci("verify", "completed", "success", CI, new Date(Date.now() + 1_000));
+    expect((await run()).verdict).toBe("pass");
+  });
+
   it("test_ac_001_ac_005: reconcile over the Postgres ledger: a push, a base change and a policy change each start over (adversarial tests 2 and 10)", async () => {
     const ref = { githubInstallationId: randomInt(1, 2 ** 40), owner: "acme", repo: "demo" };
     const gh = new FakeGitHub({ number: 1, state: "open", headSha: sha(), isFork: false, baseSha: sha(), baseRepoId: randomInt(1, 2 ** 40) });

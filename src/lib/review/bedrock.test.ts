@@ -10,7 +10,7 @@ import type { ObservedCheckRun, SpikeVerdict } from "../gate/spike";
 import { MemoryLedgerStore } from "../ledger/store";
 import { reviewConfig } from "../server/deps";
 import { bedrockReviewModel, type ConverseClient } from "./bedrock";
-import { costUsd, type PriceTable } from "./cost";
+import { callTokenBound, costUsd, type PriceTable } from "./cost";
 import { estimateReviewCost, runReviewJobs } from "./jobs";
 import { buildReviewPrompt } from "./prompt";
 import { MAX_OUTPUT_TOKENS, reviewChunk } from "./reviewer";
@@ -81,12 +81,12 @@ describe("the Bedrock reviewer model (T-008c)", () => {
     expect(await reviewChunk(bedrockReviewModel(client), REVIEWERS[0], chunk, { chunkCount: 1, nonce: NONCE })).toMatchObject({ status: "pass" });
   });
 
-  it("test_ac_203: a refused call (no access, throttled) is an error, never a pass, and is metered at its worst case", async () => {
+  it("test_ac_203: a refused call (no access, throttled) is an error, never a pass, and is metered at its token bound", async () => {
     const denied = Object.assign(new Error("anthropic.claude-haiku-5-5 is not available for this account."), { name: "AccessDeniedException" });
     const result = await reviewChunk(bedrockReviewModel(fakeClient(denied)), REVIEWERS[0], chunk, { chunkCount: 1, nonce: NONCE });
     const prompt = buildReviewPrompt(chunk, 1, NONCE);
     expect(result).toMatchObject({ status: "error", error: expect.stringMatching(/not available/), usageEstimated: true });
-    expect(result.usage).toEqual({ inputTokens: Math.ceil((prompt.system.length + prompt.user.length) / 3), outputTokens: MAX_OUTPUT_TOKENS });
+    expect(result.usage).toEqual(callTokenBound(prompt.system, prompt.user, MAX_OUTPUT_TOKENS));
   });
 
   it("test_ac_204: a reply without token usage is refused, so no review goes unmetered", async () => {
@@ -123,7 +123,7 @@ describe("the Bedrock reviewer model (T-008c)", () => {
     const manyFiles = Array.from({ length: 40 }, (_, i) => `diff --git a/src/a-very-long-directory-name/for-the-estimate/file-${i}.ts b/src/a-very-long-directory-name/for-the-estimate/file-${i}.ts\n--- a/src/a-very-long-directory-name/for-the-estimate/file-${i}.ts\n+++ b/src/a-very-long-directory-name/for-the-estimate/file-${i}.ts\n@@ -1 +1 @@\n-a\n+b\n`).join("");
     for (const diff of [V3, manyFiles]) {
       const prompt = buildReviewPrompt({ index: 0, files: diff === V3 ? ["src/config.ts"] : Array.from({ length: 40 }, (_, i) => `src/a-very-long-directory-name/for-the-estimate/file-${i}.ts`), text: diff }, 1, NONCE);
-      const worst = { inputTokens: Math.ceil((prompt.system.length + prompt.user.length) / 3), outputTokens: MAX_OUTPUT_TOKENS };
+      const worst = callTokenBound(prompt.system, prompt.user, MAX_OUTPUT_TOKENS);
       const allFail = REVIEWERS.reduce((sum, r) => sum + costUsd(worst, PRICES[r.modelId]), 0);
       expect(estimateReviewCost(diff, REVIEWERS, PRICES)).toBeGreaterThanOrEqual(allFail - 1e-6);
     }

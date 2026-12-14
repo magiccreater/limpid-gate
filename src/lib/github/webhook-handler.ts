@@ -20,11 +20,18 @@ import { beforeDeadline, runReconcileJobs, JobDeadlineError, WEBHOOK_BUDGET_MS, 
 import { reconcileGate, type GateGitHub } from "../gate/reconcile";
 import { ledgerDecider } from "../gate/ledger-decider";
 import { policyFromConfig } from "../gate/policy";
+import type { GatePolicy } from "../contracts";
 import type { ReviewConfig } from "../review/jobs";
 import { isTrusted, type TrustedCheck } from "../gate/spike";
 import { verifyWebhookSignature } from "./signature";
 
 /** GitHub access for one installation's repo. */
+
+/** The gate policy the webhook and the jobs route judge by: bound to the configured reviewer models. */
+export function gatePolicyFor(trusted: WebhookDeps["trusted"], reviews?: ReviewConfig): GatePolicy {
+  return policyFromConfig(trusted, reviews?.reviewers.length ?? 0, reviews?.reviewers.map((r) => r.modelId));
+}
+
 export interface RepoGitHub extends GateGitHub {
   openPullsForCommit(sha: string, signal?: AbortSignal): Promise<number[]>;
   /** The base...head diff, or null when it's too large for GitHub to give or for us to review (T-008b). */
@@ -54,7 +61,7 @@ export function jobRunner(deps: Pick<WebhookDeps, "github" | "trusted" | "ourApp
   return {
     async run(job, ctx) {
       const gh = await deps.github(job.githubInstallationId, job.owner, job.repo, ctx.signal);
-      const decide = ledgerDecider(deps.store, job, policyFromConfig(deps.trusted, deps.reviews?.reviewers.length ?? 0));
+      const decide = ledgerDecider(deps.store, job, gatePolicyFor(deps.trusted, deps.reviews));
       const result = await reconcileGate(gh, job.prNumber, decide, deps.ourAppId, undefined, ctx);
       if (!result.converged) throw new Error(`reconcile of PR #${job.prNumber} did not converge after ${result.published} publishes`);
     },
