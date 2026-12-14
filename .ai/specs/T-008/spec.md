@@ -178,7 +178,23 @@ Converged 2026-12-14 (Claude).
   - The Anthropic, OpenAI, xAI and Moonshot models gave `AccessDeniedException` ("not available for this account").
   - The Amazon Nova models gave `ThrottlingException` ("Too many tokens per day").
 - The cause is the account's AWS Free plan. Every Nova "tokens per day" quota is 0 and not adjustable.
-- Blocked until the account is on a paid plan (Chintan's decision). Nothing in T-008c changes when it is: set the variables, deploy preview, and run the live check.
+- Blocked until the account is on a paid plan (Chintan's decision).
+
+**After the upgrade to the paid plan (same day):**
+- **Callable:** Amazon Nova (Pro, Lite, 2 Lite), Qwen3 (Coder 480B, 235B), Kimi K3.1 and K2.5, GLM-5, DeepSeek V3.2, Devstral 2, gpt-oss-120b and Gemma 3 27B.
+- **Still refused:** Anthropic (it needs a use-case form), GPT-5.x/6.x, Grok and GLM-5.4.
+- **Live reviews of the demo diffs.** Every model failed v2, the PR with the hidden key and the injected instruction, so none was fooled. Results on v3, which a reviewer should approve:
+  - Nova Pro: passed every time (5 of 5).
+  - Gemma 3 27B and gpt-oss-120b: 3 of 3.
+  - Qwen3 Coder 480B: 4 of 5.
+  - Devstral 2 and GLM-5: about half the time.
+  - Qwen3 235B, DeepSeek V3.2 and Kimi K2.5: failed it, reading the removed lines as present.
+- **Two changes from these runs:**
+  - The prompt now explains diff notation and says to judge the code after the change, since the false fails came from treating removed lines as present.
+  - The adapter sends no `temperature`, because Kimi K3.1 refuses it.
+- **Kimi K3.1 reported 7 input tokens** for a prompt of about 2,000 tokens. Until billing confirms what it charges, it isn't a default reviewer.
+- **GLM-5 has no family** in the model registry yet, so it can't be configured.
+- **Each review took about 1 s and used about 600–1,200 input and 30–250 output tokens.**
 
 ## Convergence
 Converged 2026-12-14 (Claude), except for the live run.

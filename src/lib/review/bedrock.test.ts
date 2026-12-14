@@ -60,7 +60,7 @@ const answer = (text: string, usage = { inputTokens: 1_200, outputTokens: 80, to
 afterEach(() => vi.useRealTimers());
 
 describe("the Bedrock reviewer model (T-008c)", () => {
-  it("test_ac_201: sends one Converse request with the system prompt, the diff as the user turn, the output cap, temperature 0 and the call's abort signal", async () => {
+  it("test_ac_201: sends one Converse request with the system prompt, the diff as the user turn, the output cap and the call's abort signal (no temperature: Kimi K3.1 refuses it)", async () => {
     const client = fakeClient(answer(PASS));
     const result = await reviewChunk(bedrockReviewModel(client), REVIEWERS[0], chunk, { chunkCount: 1, nonce: NONCE });
     expect(result).toMatchObject({ status: "pass", usage: { inputTokens: 1_200, outputTokens: 80 } });
@@ -70,7 +70,7 @@ describe("the Bedrock reviewer model (T-008c)", () => {
       modelId: CLAUDE,
       system: [{ text: prompt.system }],
       messages: [{ role: "user", content: [{ text: prompt.user }] }],
-      inferenceConfig: { maxTokens: MAX_OUTPUT_TOKENS, temperature: 0 },
+      inferenceConfig: { maxTokens: MAX_OUTPUT_TOKENS },
     });
     expect(client.signals[0]).toBeInstanceOf(AbortSignal);
   });

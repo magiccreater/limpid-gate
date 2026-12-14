@@ -22,6 +22,12 @@ export const REVIEWER_ALLOW_LIST: readonly string[] = [
   "global.openai.gpt-6.2-sol",
   "global.moonshotai.kimi-k3.1",
   "global.xai.grok-4.7",
+  // Callable in the project account and right on the demo diffs in repeated live runs (T-008c, 2026-12-14):
+  // Qwen3 Coder 4 of 5 on v3, gpt-oss-120b and Gemma 3 27B every time, Devstral 2 half the time on v3.
+  "qwen.qwen3-coder-480b-a35b-v1:0",
+  "openai.gpt-oss-120b-1:0",
+  "google.gemma-3-27b-it",
+  "mistral.devstral-2-123b",
 ];
 
 /**

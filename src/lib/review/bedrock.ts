@@ -2,6 +2,9 @@
  * The reviewer model client (T-008c): Bedrock's Converse API, which takes the
  * same request for every model family, so one adapter serves all reviewers.
  *
+ * Live check, 2026-12-14: Qwen3 Coder, Nova Pro, Kimi, GLM-5 and DeepSeek V3.2
+ * answer through it; Kimi K3.1 refuses `temperature`, so none is sent.
+ *
  * Server-side only. Credentials come from the AWS SDK's default chain: the
  * Amplify environment's role when deployed, your profile locally. The app's
  * Bedrock integration (`reviewer_models`) sets BEDROCK_REGION and scopes the
@@ -25,7 +28,8 @@ export function bedrockReviewModel(client: ConverseClient): ReviewModel {
         modelId: request.modelId,
         system: [{ text: request.system }],
         messages: [{ role: "user", content: [{ text: request.user }] }],
-        inferenceConfig: { maxTokens: request.maxOutputTokens, temperature: 0 },
+        // No temperature: some reviewer models (e.g. Kimi K3.1) refuse the field. The strict parser, not sampling, keeps verdicts safe.
+        inferenceConfig: { maxTokens: request.maxOutputTokens },
       });
       const output = await client.send(command, { abortSignal: request.signal });
       const usage = output.usage;
