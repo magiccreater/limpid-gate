@@ -88,4 +88,37 @@ describe.skipIf(!RUN)("T-008b review queue and budget (local stack)", () => {
     expect(await store.reserveReviewBudget(installationId, day, 0.3, 1)).toBe(true); // 0.1 + 0.6 + 0.3 = 1.0
     expect(await store.reserveReviewBudget(installationId, day, 0.01, 1)).toBe(false);
   });
+
+  it("test_ac_118: job-bound reservations: anon refused, lease required, settled at most once, a dead run's reservation counted as spent (Codex P1)", async () => {
+    for (const [fn, args] of [
+      ["limpid_reserve_review_job", { p_job: 1, p_token: "00000000-0000-0000-0000-000000000000", p_day: "2026-12-14", p_amount: 0, p_cap: 1 }],
+      ["limpid_settle_review_job", { p_job: 1, p_reservation: "00000000-0000-0000-0000-000000000000", p_actual: 0 }],
+    ] as [string, Record<string, unknown>][]) {
+      expect(`${fn}: ${(await anon.rpc(fn, args)).error?.code}`).toBe(`${fn}: 42501`);
+    }
+
+    const r = await revision();
+    const id = await store.enqueueReview(r.revisionId);
+    const day = "2026-12-15";
+    const t0 = new Date(Date.now() + 2 * 60 * 60_000);
+    const [job] = (await store.takeReviewJobs(t0, new Date(t0.getTime() + 1_000), 1000)).filter((j) => j.id === id);
+    await expect(store.reserveJobBudget({ ...job, leaseToken: "00000000-0000-0000-0000-000000000000" }, day, 0.1, 1)).rejects.toThrow();
+    const dead = await store.reserveJobBudget(job, day, 0.4, 1); // ...then this run dies
+    expect(dead).toEqual(expect.any(String));
+
+    const t1 = new Date(t0.getTime() + 5_000);
+    const [again] = (await store.takeReviewJobs(t1, new Date(t1.getTime() + 120_000), 1000)).filter((j) => j.id === id);
+    const fresh = await store.reserveJobBudget(again, day, 0.5, 1); // the 0.4 becomes spent first: 0.4 + 0.5 <= 1
+    expect(fresh).toEqual(expect.any(String));
+    expect(await store.settleJobSpend(id, dead!, 0)).toBe(false); // the dead run's late settle can't touch the new reservation
+    expect(await store.settleJobSpend(id, fresh!, 0.2)).toBe(true);
+    expect(await store.settleJobSpend(id, fresh!, 0.2)).toBe(false);
+
+    const spend = await svc.from("review_spend").select("cost_usd, reserved_usd, reviews").eq("installation_id", job.installationId).eq("day", day).single();
+    expect(Number(spend.data!.cost_usd)).toBeCloseTo(0.6, 6);
+    expect(Number(spend.data!.reserved_usd)).toBeCloseTo(0, 6);
+    expect(spend.data!.reviews).toBe(2);
+    const row = await svc.from("review_jobs").select("reservation_id, reserved_usd, reserved_day").eq("id", id).single();
+    expect(row.data).toMatchObject({ reservation_id: null, reserved_day: null });
+  });
 });

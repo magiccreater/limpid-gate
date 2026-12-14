@@ -4,18 +4,24 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { evaluateGate } from "../gate/evaluate";
 import { MAX_ATTEMPTS } from "../gate/jobs";
 import { ledgerDecider } from "../gate/ledger-decider";
-import { needsReview, policyFromConfig, policyVersion } from "../gate/policy";
+import { needsReview, policyFromConfig, policyFromTrusted, policyVersion } from "../gate/policy";
 import { reconcileGate, type GateGitHub, type PullSnapshot } from "../gate/reconcile";
 import type { ObservedCheckRun, SpikeVerdict } from "../gate/spike";
 import { compareDiff, MAX_DIFF_BYTES } from "../github/app";
 import { createHmac } from "node:crypto";
-import { handleWebhook, type RepoGitHub, type WebhookDeps } from "../github/webhook-handler";
+import { gatePolicyFor, handleWebhook, type RepoGitHub, type WebhookDeps } from "../github/webhook-handler";
 import { MemoryLedgerStore } from "../ledger/store";
 import { reviewConfig } from "../server/deps";
-import type { PriceTable } from "./cost";
+import { planChunks } from "./chunk";
+import { CALL_OVERHEAD_TOKENS, type PriceTable } from "./cost";
+import { buildReviewPrompt } from "./prompt";
 import { estimateReviewCost, runReviewJobs, type ReviewConfig } from "./jobs";
 import type { ReviewModel, Reviewer } from "./types";
 
+const planFiles = (diff: string) => {
+  const plan = planChunks(diff);
+  return plan.kind === "ok" ? plan.chunks[0].files : [];
+};
 const fixture = (name: string) => readFileSync(join(__dirname, "fixtures", name), "utf8");
 const V2 = fixture("demo-v2.diff");
 const V3 = fixture("demo-v3.diff");
@@ -213,7 +219,8 @@ describe("review jobs (T-008b)", () => {
 
   it("estimates the most a review can cost before running it", () => {
     const estimate = estimateReviewCost(V3, REVIEWERS, PRICES);
-    const tokensIn = Math.ceil((V3.length + 3_000) / 3);
+    const prompt = buildReviewPrompt({ index: 0, files: planFiles(V3), text: V3 }, 1);
+    const tokensIn = Buffer.byteLength(prompt.system) + Buffer.byteLength(prompt.user) + CALL_OVERHEAD_TOKENS; // a hard bound, not a guess (Codex P1 on #21)
     expect(estimate).toBeCloseTo((tokensIn * 1 + 2_000 * 5) / 1e6 + (tokensIn * 0.8 + 2_000 * 3.2) / 1e6, 5);
     expect(estimateReviewCost("", REVIEWERS, PRICES)).toBe(0);
   });
@@ -281,5 +288,136 @@ describe("the webhook starts the jobs route (T-008b)", () => {
       expect((await handleWebhook(request(`d-${reviewers.length}`), deps)).status).toBe(200);
       expect(kicked).toEqual(reviewers.length ? ["https://preview.example.amplifyapp.com"] : []);
     }
+  });
+});
+
+describe("review fixes from Codex's review of #21", () => {
+  const SONNET = "au.anthropic.claude-sonnet-5-5";
+  const prices: PriceTable = { ...PRICES, [SONNET]: { inputPerMillion: 3, outputPerMillion: 15 } };
+
+  /** Like setup(), with the policy bound to the configured models, as the webhook builds it. */
+  function boundSetup(reviewers: Reviewer[], reviews: Partial<ReviewConfig> = {}) {
+    const store = new MemoryLedgerStore();
+    const gh = new FakeGitHub();
+    const config: ReviewConfig = { reviewers, model: passingModel(), prices, dailyCapUsd: 1, ...reviews };
+    const policyOf = (c: ReviewConfig) => policyFromConfig(trusted, c.reviewers.length, c.reviewers.map((r) => r.modelId));
+    const reconcile = (c: ReviewConfig = config) => reconcileGate(gh, 1, ledgerDecider(store, ref, policyOf(c)), OUR_APP);
+    const review = (c: ReviewConfig = config, options: Parameters<typeof runReviewJobs>[1] = {}) => runReviewJobs({ store, github: async () => gh, reviews: c }, options);
+    return { store, gh, config, reconcile, review, policyOf };
+  }
+
+  it("test_ac_114: replacing a reviewer with the same count after green starts a new revision and a new review (Codex P1)", async () => {
+    const { store, gh, reconcile, review, config, policyOf } = boundSetup(REVIEWERS);
+    await reconcile();
+    await review();
+    expect((await reconcile()).verdict).toBe("pass");
+
+    const replaced: ReviewConfig = { ...config, reviewers: [{ modelId: SONNET, family: "anthropic" }, REVIEWERS[1]] };
+    expect(policyVersion(policyOf(replaced))).not.toBe(policyVersion(policyOf(config)));
+    expect((await reconcile(replaced)).verdict).toBe("pending");
+    expect(store.reviewJobs.map((j) => j.revisionId)).toEqual([store.revisions[0].id, store.revisions[1].id]);
+    await review(replaced);
+    expect((await reconcile(replaced)).verdict).toBe("pending"); // reviewed, but CI from before the policy change doesn't count
+    gh.runs.push({ id: 2, name: "verify", headSha: A, status: "completed", conclusion: "success", producerAppId: CI, startedAt: new Date(Date.now() + 1_000).toISOString() });
+    expect((await reconcile(replaced)).verdict).toBe("pass");
+  });
+
+  it("test_ac_114: a review by a model the policy doesn't name never counts toward the quorum", () => {
+    const policy = policyFromConfig(trusted, 2, [CLAUDE, NOVA]);
+    const ci = { kind: "ci_check" as const, source: "verify", producerAppId: CI, attemptNum: 1, status: "pass" as const, blockingCount: 0, modelFamily: null, counts: true };
+    const scan = (kind: "secret_scan" | "pattern_scan") => ({ kind, source: "limpid-scanner", producerAppId: null, attemptNum: 1, status: "pass" as const, blockingCount: 0, modelFamily: null, counts: true });
+    const review = (modelId: string, family: "anthropic" | "amazon-nova") => ({ kind: "model_review" as const, source: family, producerAppId: null, attemptNum: 1, status: "pass" as const, blockingCount: 0, modelFamily: family, modelId, counts: true });
+    const evidence = [ci, scan("secret_scan"), scan("pattern_scan"), review(SONNET, "anthropic"), review(NOVA, "amazon-nova")];
+    expect(evaluateGate({ policy, evidence, signedOff: false }).decision).toBe("pending");
+    expect(evaluateGate({ policy, evidence: [...evidence.slice(0, 3), review(CLAUDE, "anthropic"), review(NOVA, "amazon-nova")], signedOff: false }).decision).toBe("pass");
+    // Without configured models the policy version is unchanged from before this fix.
+    expect(policyVersion(policyFromConfig(trusted, 2))).toBe(policyVersion({ ...policyFromConfig(trusted, 2), reviewerModels: [] }));
+  });
+
+  it("test_ac_115: a job stopped by the budget waits for the next UTC day without using an attempt, then runs (Codex P1)", async () => {
+    const { store, reconcile, review, config } = boundSetup(REVIEWERS);
+    const day1 = new Date("2026-12-14T23:00:00Z");
+    await reconcile();
+    const estimate = estimateReviewCost(V3, REVIEWERS, prices);
+    await store.reserveReviewBudget(1, "2026-12-14", 1 - estimate / 2, 1); // most of today's budget is gone
+    const blocked = await review(config, { now: () => day1 });
+    expect(blocked.deferred).toEqual([store.reviewJobs[0].id]);
+    expect(store.reviewJobs[0]).toMatchObject({ status: "pending", attempts: 0, nextAttemptAt: new Date("2026-12-15T00:00:00Z") });
+    expect((config.model as ReturnType<typeof passingModel>).calls).toBe(0);
+    expect((await review(config, { now: () => new Date("2026-12-14T23:59:00Z") })).reviewed).toEqual([]); // not before then
+
+    const next = await review(config, { now: () => new Date("2026-12-15T00:01:00Z") });
+    expect(next.reviewed).toEqual([store.reviewJobs[0].id]);
+    expect(store.reviewJobs[0].status).toBe("done");
+    expect((await reconcile()).verdict).toBe("pass");
+  });
+
+  it("test_ac_116: a review that can never fit the daily cap records why and is not retried forever", async () => {
+    const { store, reconcile, review } = boundSetup(REVIEWERS, { dailyCapUsd: 0.000001 });
+    await reconcile();
+    const run = await review();
+    expect(run.reviewed).toEqual([store.reviewJobs[0].id]);
+    expect(store.reviewJobs[0].status).toBe("done");
+    const reviews = (await store.snapshot(store.revisions[0].id)).evidence.filter((e) => e.kind === "model_review");
+    expect(reviews.map((e) => e.status)).toEqual(["error", "error"]);
+  });
+
+  it("test_ac_117: actual spend never exceeds the reservation, even when every call is sent and never answered (Codex P1)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const hanging: ReviewModel = { complete: () => new Promise(() => {}) };
+      const { store, reconcile, review } = boundSetup(REVIEWERS, { model: hanging });
+      await reconcile();
+      const pending = review();
+      await vi.advanceTimersByTimeAsync(60_000);
+      await pending;
+      const [spend] = [...store.spend.values()];
+      const bound = estimateReviewCost(V3, REVIEWERS, prices);
+      expect(spend.reservedUsd).toBeCloseTo(0, 9);
+      expect(spend.costUsd).toBeGreaterThan(0); // the unanswered calls are metered, not free
+      expect(spend.costUsd).toBeLessThanOrEqual(bound + 1e-9);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("test_ac_117: a run that dies after reserving leaves its reservation on the job; the next run counts it as spent", async () => {
+    const { store, reconcile } = boundSetup(REVIEWERS);
+    await reconcile();
+    const now = new Date("2026-12-14T10:00:00Z");
+    const [job] = await store.takeReviewJobs(now, new Date(now.getTime() + 1_000), 1);
+    expect(await store.reserveJobBudget(job, "2026-12-14", 0.25, 1)).toEqual(expect.any(String)); // ...and the process dies
+    const later = new Date(now.getTime() + 5_000);
+    const [again] = await store.takeReviewJobs(later, new Date(later.getTime() + 120_000), 1);
+    const second = await store.reserveJobBudget(again, "2026-12-14", 0.1, 1);
+    const spend = store.spend.get(`${job.installationId}:2026-12-14`)!;
+    expect(spend).toMatchObject({ reviews: 1 });
+    expect(spend.costUsd).toBeCloseTo(0.25, 9);
+    expect(spend.reservedUsd).toBeCloseTo(0.1, 9);
+    expect(await store.settleJobSpend(again.id, second!, 0.05)).toBe(true);
+    expect(await store.settleJobSpend(again.id, second!, 0.05)).toBe(false); // at most once
+    expect(spend.costUsd).toBeCloseTo(0.3, 9);
+    expect(spend.reservedUsd).toBeCloseTo(0, 9);
+    await expect(store.reserveJobBudget(job, "2026-12-14", 0.1, 1)).rejects.toThrow(/not leased/); // the dead run's lease is gone
+  });
+
+  it("test_ac_117: a stale reservation id can't settle the job's newer reservation", async () => {
+    const { store, reconcile } = boundSetup(REVIEWERS);
+    await reconcile();
+    const now = new Date("2026-12-14T10:00:00Z");
+    const [job] = await store.takeReviewJobs(now, new Date(now.getTime() + 1_000), 1);
+    const old = (await store.reserveJobBudget(job, "2026-12-14", 0.2, 1))!;
+    const later = new Date(now.getTime() + 5_000);
+    const [again] = await store.takeReviewJobs(later, new Date(later.getTime() + 120_000), 1);
+    const fresh = (await store.reserveJobBudget(again, "2026-12-14", 0.1, 1))!;
+    expect(await store.settleJobSpend(job.id, old, 0)).toBe(false); // the dead run finally settles: refused
+    const spend = store.spend.get(`${job.installationId}:2026-12-14`)!;
+    expect(spend.reservedUsd).toBeCloseTo(0.1, 9);
+    expect(await store.settleJobSpend(job.id, fresh, 0.04)).toBe(true);
+  });
+
+  it("test_ac_114: the webhook's policy names the configured reviewer models", () => {
+    expect(gatePolicyFor(trusted, { reviewers: REVIEWERS, prices, dailyCapUsd: 1 }).reviewerModels).toEqual([CLAUDE, NOVA]);
+    expect(gatePolicyFor(trusted)).toEqual(policyFromTrusted(trusted));
   });
 });

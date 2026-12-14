@@ -5,6 +5,7 @@
  * it as a failure, never a pass (adversarial test 8).
  */
 import type { DiffChunk } from "./chunk";
+import { callTokenBound } from "./cost";
 import { parseVerdict } from "./parse";
 import { buildReviewPrompt } from "./prompt";
 import type { ReviewFinding, ReviewModel, Reviewer, TokenUsage } from "./types";
@@ -19,6 +20,8 @@ export interface ChunkReview {
   usage: TokenUsage;
   /** Why the call produced no usable verdict (status "error"). */
   error?: string;
+  /** True when `usage` is the call's bound: it was sent but no usage came back (it failed or timed out). */
+  usageEstimated?: boolean;
 }
 
 const NO_USAGE: TokenUsage = { inputTokens: 0, outputTokens: 0 };
@@ -61,7 +64,8 @@ export async function reviewChunk(
     if (!parsed.ok) return { status: "error", summary: "", findings: [], usage: response.usage, error: `invalid reviewer output: ${parsed.error}` };
     return { status: parsed.verdict.verdict, summary: parsed.verdict.summary, findings: parsed.verdict.findings, usage: response.usage };
   } catch (e) {
-    return { status: "error", summary: "", findings: [], usage: NO_USAGE, error: reasonText(e) };
+    // Sent, so possibly billed, but no usage came back: meter the call's bound.
+    return { status: "error", summary: "", findings: [], usage: callTokenBound(prompt.system, prompt.user, MAX_OUTPUT_TOKENS), usageEstimated: true, error: reasonText(e) };
   } finally {
     clearTimeout(timer);
     options.signal?.removeEventListener("abort", onAbort);
