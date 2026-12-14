@@ -44,18 +44,31 @@ export async function reviewChunk(
   });
   stopped.catch(() => {});
 
+  if (controller.signal.aborted) {
+    // Cancelled before the call: never send it.
+    clearTimeout(timer);
+    options.signal?.removeEventListener("abort", onAbort);
+    return { status: "error", summary: "", findings: [], usage: NO_USAGE, error: reasonText(controller.signal.reason) };
+  }
   try {
     const call = model.complete({ modelId: reviewer.modelId, system: prompt.system, user: prompt.user, maxOutputTokens: MAX_OUTPUT_TOKENS, signal: controller.signal });
     call.catch(() => {}); // if the timeout wins, a later failure of the abandoned call is expected
-    const response = await Promise.race([call, stopped]);
+    // Cancellation first: when both have settled, the race takes the earlier entry.
+    const response = await Promise.race([stopped, call]);
+    // A reply that lands as the call is cancelled is not accepted.
+    if (controller.signal.aborted) return { status: "error", summary: "", findings: [], usage: response.usage, error: reasonText(controller.signal.reason) };
     const parsed = parseVerdict(response.text);
     if (!parsed.ok) return { status: "error", summary: "", findings: [], usage: response.usage, error: `invalid reviewer output: ${parsed.error}` };
     return { status: parsed.verdict.verdict, summary: parsed.verdict.summary, findings: parsed.verdict.findings, usage: response.usage };
   } catch (e) {
-    return { status: "error", summary: "", findings: [], usage: NO_USAGE, error: e instanceof Error ? e.message : String(e) };
+    return { status: "error", summary: "", findings: [], usage: NO_USAGE, error: reasonText(e) };
   } finally {
     clearTimeout(timer);
     options.signal?.removeEventListener("abort", onAbort);
     controller.abort(new Error("review call finished"));
   }
+}
+
+function reasonText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
 }

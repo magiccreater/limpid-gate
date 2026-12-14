@@ -87,6 +87,7 @@ before feature freeze (2027-01-09).
 - AC-010 (FR-011): two required `verify` checks from different apps: one passing with the other missing is pending; the other failing with a newer pass from the first is fail; in Postgres one app's run can't mark the other's late, and a CI row without a producer is refused.
 - AC-011 (FR-013): a snapshot read before a newer failure can't append its pass (stale); the decider re-reads and records the failure; a revision that is no longer current can't append.
 - AC-012 (FR-014): with the deadline already passed, reconcile writes no revision, evidence or decision; passing it part-way stops the writes after it.
+- AC-013: returning to an earlier (head, base, policy) after another one starts a new revision generation, with none of the old evidence or sign-offs, and needs CI runs started after it; syncing the current tuple again reuses its revision (Codex P1 on #15, migration `20261214015000_revision_generations.sql`).
 
 ## Non-functional
 - Latency: a reconcile adds two to four ledger round trips. The webhook still answers within 8 s (T-006). Re-measure push-to-pending with `scripts/t004/prove-enforcement.mjs` after deploy.
