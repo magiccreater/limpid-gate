@@ -211,9 +211,11 @@ export class MemoryLedgerStore implements LedgerStore {
     const prKey = `${input.githubInstallationId}:${input.githubRepoId}:${input.prNumber}`;
     if (!this.prs.has(prKey)) this.prs.set(prKey, { id: this.nextRow++, version: 0, currentRevision: null });
     const pr = this.prs.get(prKey)!;
-    let rev = this.revisions.find(
-      (r) => r.prId === pr.id && r.headSha === input.headSha && r.baseSha === input.baseSha && r.policyVersion === input.policyVersion,
-    );
+    // Reuse the current revision only if it is this tuple; a tuple that was current before gets a new generation,
+    // so its old evidence and sign-offs don't come back.
+    const current = this.revisions.find((r) => r.id === pr.currentRevision);
+    let rev =
+      current && current.headSha === input.headSha && current.baseSha === input.baseSha && current.policyVersion === input.policyVersion ? current : undefined;
     if (!rev) {
       rev = { ...input, id: this.nextRow++, prId: pr.id, createdAt: this.clock() };
       this.revisions.push(rev);
