@@ -6,25 +6,37 @@ Owners follow the table in `AGENTS.md`. Exit checks come from the plan's schedul
 
 ## In progress
 
-- [ ] T-006 · Webhook dedupe and reconcile jobs · `src/lib/github/webhook-handler.ts`, `src/lib/gate/jobs.ts`, `src/lib/ledger/store.ts`, `migrations/` · Claude · since 2026-12-10 · Builds on T-005 (PR #9). Adversarial test 11 passes (unit and local stack). Follow-up: schedule the drain endpoint and redeliver GitHub's failed deliveries.
-- [ ] T-005 · Ledger schema and migrations with RLS · `migrations/`, `src/lib/ledger/` · Claude · since 2026-12-10 · Two migrations, 11 local integration tests (`LIMPID_DB_TESTS=1`). Adversarial test 1 passes locally. In review; deploying to preview needs Chintan's go-ahead.
-- [ ] T-003 · Install god-of-code-kit and seed the project brain · `.ai/`, `.claude/`, `AGENTS.md`, `GEMINI.md` · Claude · since 2026-12-10 · PR from `claude/install-kit`.
+- [ ] T-020 · Guard reviewer spend before dispatch and contain settlement overages · Codex · since 2026-12-18 · #21 at 6dc6957. See specs/T-020/spec.md.
+- [ ] T-021 · Reject interrupted Bedrock reviews even with valid JSON · Codex · since 2026-12-18 · #22 at 5b3d949. Retain metering.
+- [ ] T-022 · Require grounded review findings on the current diff · Codex · since 2026-12-18 · Reproduce demo #6 and keep #5 blocked. Never convert an unsupported failure into a pass.
+
+- [ ] T-007 · Gate evaluator over the ledger with attempt numbers · `src/lib/gate/` · Codex · since 2026-12-14 · Tests 2–5 and 10: stale on push or policy change, latest attempt wins, late results never green, pending blocks. Branch `claude/t007-gate-evaluator`.
 
 ## Blocked
 
 ## Todo
 
-- [ ] T-007 · Gate evaluator over the ledger with attempt numbers · `src/lib/gate/` · Claude · Depends on T-005. Tests 2–5 and 10: stale on push or policy change, latest attempt wins, late results never green, pending blocks.
-- [ ] T-008 · Lambda review worker with two Bedrock reviewers · `functions/` · Claude · Schema-validated JSON, invalid output or timeout = fail (test 8), server-side allow-list of reviewer model ids, daily budget cap, cost metering. Uses `src/lib/scanner` and `src/lib/models`.
-- [ ] T-009 · Author-family detection and quorum · `src/lib/gate/` · Claude · Tests 6, 7 and 9. Author family is a hint unless the repo has a trusted author record.
-- [ ] T-010 · Demo repo v1/v2/v3 commits authored by an OpenAI-family model · `limpid-gate-demo` · **Codex** (assigned by Chintan 2026-12-10), Gemini coordinates the content · Re-create Gemini's drafts on the `v1`/`v2`/`v3` branches as Codex's own commits in `limpid-gate-demo-codex`. Each commit carries a trailer naming the actual model, and `docs/authorship.md` records the model id, its family and every commit SHA (the trusted author record until T-009 makes it machine-readable). Claude and Gemini review.
-- [ ] T-011 · Dashboard: PR timeline and evidence ledger · `src/app/` · Claude
-- [ ] T-012 · Per-visitor replay of a recorded real run, and the "watch it go stale" button · `src/app/` · Claude · Test 12: public mode can't write check runs and stops at the budget cap.
-- [ ] T-013 · Sign-in, install flow and `.limpid.yml` policy loading · Claude · Exit: a friend installs it on their repo without help; record the install time for the article.
-- [ ] T-014 · Video and article · `docs/notes/` · Gemini drafts, Chintan records and publishes, Codex fact-checks the draft against the demo run and measured costs · Fill every TODO with measured numbers. Measured so far (T-004, two smoke runs): the gate was first observed pending 3.9 s and 4.8 s after GitHub acknowledged the update; ledger and sign-off invalidation not yet measured.
+Codex takes over remaining implementation and draft work from Claude and Gemini on 2026-12-18. Existing PRs retain their authors. Claude and Gemini independently review Codex changes. Chintan owns final publication and merge decisions.
+
+- [ ] T-023 · Verify preview security, scheduled drain, failed delivery recovery and release evidence · Codex · Include all 12 adversarial checks before release.
+
+- [ ] T-008 · Lambda review worker with two Bedrock reviewers · `functions/` · Codex · #20–22. Schema-validated JSON, invalid output or timeout = fail (test 8), server-side allow-list of reviewer model ids, daily budget cap, cost metering. Uses `src/lib/scanner` and `src/lib/models`.
+- [ ] T-009 · Author-family detection and quorum · `src/lib/gate/` · Codex · Tests 6, 7 and 9. Author family is a hint unless the repo has a trusted author record. Uses T-017.
+- [ ] T-011 · Dashboard: PR timeline and evidence ledger · `src/app/` · Codex
+- [ ] T-012 · Per-visitor replay of a recorded real run, and the "watch it go stale" button · `src/app/` · Codex · Test 12: public mode can't write check runs and stops at the budget cap.
+- [ ] T-013 · Sign-in, install flow and `.limpid.yml` policy loading · Codex · Exit: a friend installs it on their repo without help; record the install time for the article.
+- [ ] T-014 · Video and article · `docs/notes/` · Codex completes Gemini’s drafts, Chintan records and publishes, Codex fact-checks the draft against the demo run and measured costs · Fill every TODO with measured numbers. Measured so far (T-004, two smoke runs): the gate was first observed pending 3.9 s and 4.8 s after GitHub acknowledged the update; ledger and sign-off invalidation not yet measured.
 
 ## Done
 
+- [x] T-017 · Author-family hints and contracts · #14 and #16
+- [x] T-018 · Competitive analysis · #17 and #19
+- [x] T-019 · Demo branch coordination · #18
+- [x] T-010 · Canonical demo commits · live SHAs match docs/proofs/demo-authorship.md in #18
+
+- [x] T-006 · Webhook dedupe and reconcile jobs · `src/lib/github/webhook-handler.ts`, `src/lib/gate/jobs.ts`, `src/lib/ledger/store.ts`, `migrations/` · Claude · PR #10, reviewed by Gemini and Codex. Adversarial test 11 passes; the whole webhook answers within 8 s and a stalled worker can't publish after its lease. Follow-up: schedule the drain endpoint and redeliver GitHub's failed deliveries.
+- [x] T-005 · Ledger schema and migrations with RLS · `migrations/`, `src/lib/ledger/` · Claude · PR #9, reviewed by Gemini and Codex. Adversarial test 1 passes on the local stack. Deploying the migrations to preview needs Chintan's go-ahead.
+- [x] T-003 · Install god-of-code-kit and seed the project brain · `.ai/`, `.claude/`, `AGENTS.md`, `GEMINI.md` · Claude · PR #5.
 - [x] T-004 · Prove GitHub refuses the merge on the demo repo · `scripts/t004/`, demo ruleset · Claude · PR #6, reviewed by Codex. Two live runs on `limpid-gate-demo`: the merge was refused with HTTP 405 "Required status check limpid/gate is in progress"; the script first observed the gate pending 3.9 s and 4.8 s after GitHub acknowledged the update. Records in `docs/proofs/`.
 - [x] T-001 · Deterministic diff scanner · `src/lib/scanner/` · Gemini · PR #1, reviewed by Claude, 13 tests.
 - [x] T-002 · Model-family registry · `src/lib/models/` · Gemini · PR #2.

@@ -68,6 +68,73 @@ export type ModelFamily =
  */
 export type ModelFamilyOf = (bedrockModelId: string) => ModelFamily | null;
 
+export interface AuthorCommitInput {
+  /** Full commit message (subject, body, and git trailers). */
+  message: string;
+  /** GitHub login of the commit author, when available (e.g. "claude[bot]"). */
+  authorLogin?: string | null;
+  /** Git commit author name, when available. */
+  authorName?: string | null;
+  /** Git commit author email, when available. */
+  authorEmail?: string | null;
+  /** GitHub login of the committer, when available. */
+  committerLogin?: string | null;
+  /** Git committer name, when available. */
+  committerName?: string | null;
+  /** Git committer email, when available. */
+  committerEmail?: string | null;
+}
+
+export interface AuthorHintInput {
+  /** Commits on the pull request to inspect for trailers and author metadata. */
+  commits?: readonly AuthorCommitInput[];
+  /** GitHub login of the pull request author, when available. */
+  prAuthorLogin?: string | null;
+}
+
+export type AuthorHintSource =
+  | "co_authored_by"
+  | "commit_trailer"
+  | "bot_account"
+  | "commit_author";
+
+export interface AuthorHintEvidence {
+  family: ModelFamily;
+  source: AuthorHintSource;
+  /** Bounded, sanitized signal that matched (e.g. bot login or trailer line). */
+  matched: string;
+}
+
+export interface AuthorFamilyHint {
+  /**
+   * Single detected author model family, or null when no known AI author signal
+   * is found or when multiple distinct families conflict.
+   */
+  family: ModelFamily | null;
+  /**
+   * All distinct families detected across the supplied commits and PR author
+   * (sorted deterministically). When length > 1, `family` is null so callers
+   * can surface the conflict or exclude every detected family.
+   */
+  families: ModelFamily[];
+  /**
+   * Git trailers and bot/author metadata are self-reported and spoofable.
+   * Author-family hints are ALWAYS untrusted; only a repo-configured trusted
+   * author record may upgrade trust in the gate/ledger.
+   */
+  trust: "untrusted";
+  /** Structured trace of every signal that matched. */
+  evidence: AuthorHintEvidence[];
+}
+
+/**
+ * Inspect commit trailers (`Co-Authored-By:` and model/agent trailers) and
+ * agent bot/author accounts to return an untrusted author-family hint.
+ * Must be pure: no I/O, no network, no clock. Must never throw on malformed
+ * input.
+ */
+export type DetectAuthorFamilyHint = (input: AuthorHintInput) => AuthorFamilyHint;
+
 // ---------- Gate evaluator (owner: Claude, src/lib/gate/) ----------
 
 export type EvidenceKind =
