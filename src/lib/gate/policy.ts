@@ -39,7 +39,7 @@ export function canonicalPolicyJson(policy: GatePolicy): string {
     minModelFamilies: policy.minModelFamilies,
     humanSignoff: policy.humanSignoff,
     // Only when set, so a policy without reviewers keeps its version.
-    ...(reviewerModels.length > 0 ? { reviewerModels } : {}),
+    ...(reviewerModels.length > 0 ? { reviewerModels, reviewProtocol: 2 } : {}),
   });
 }
 

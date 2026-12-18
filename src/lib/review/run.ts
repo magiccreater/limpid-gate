@@ -44,6 +44,8 @@ export function combineChunkReviews(results: ChunkReview[], price: { inputPerMil
 
 export interface ReviewRunOptions {
   ledger: GateLedger;
+  /** Capture metering before any evidence write can fail. */
+  onCharge?: (reviewer: Reviewer, cost: number, overage: boolean) => void;
   revisionId: number;
   diff: string;
   reviewers: Reviewer[];
@@ -65,7 +67,7 @@ export interface ReviewerOutcome extends CombinedReview {
   attemptNum: number;
 }
 
-async function reviewOne(o: ReviewRunOptions, reviewer: Reviewer): Promise<ReviewerOutcome> {
+async function reviewOne(o: ReviewRunOptions, reviewer: Reviewer, budget: { breached: boolean }): Promise<ReviewerOutcome> {
   const now = o.now ?? (() => new Date());
   const guard = o.guard ?? (() => {});
   const price = priceOf(o.prices, reviewer.modelId);
@@ -80,6 +82,10 @@ async function reviewOne(o: ReviewRunOptions, reviewer: Reviewer): Promise<Revie
   } else {
     const results: ChunkReview[] = [];
     for (const chunk of plan.chunks) {
+      if (budget.breached) {
+        results.push({ status: "error", summary: "", findings: [], usage: { inputTokens: 0, outputTokens: 0 }, error: "Review stopped after token overage" });
+        break;
+      }
       const remaining = o.deadline - now().getTime();
       if (remaining <= 0) {
         results.push({ status: "error", summary: "", findings: [], usage: { inputTokens: 0, outputTokens: 0 }, error: `review incomplete: ${plan.chunks.length - chunk.index} of ${plan.chunks.length} parts not reviewed before the deadline` });
@@ -91,11 +97,13 @@ async function reviewOne(o: ReviewRunOptions, reviewer: Reviewer): Promise<Revie
         signal: o.signal,
       });
       results.push(result);
+      if (result.overage) budget.breached = true;
       if (result.status === "error") break; // the review can't pass now; stop spending
     }
     combined = combineChunkReviews(results, price);
   }
 
+  o.onCharge?.(reviewer, combined.costUsd, budget.breached);
   const findings: unknown[] = [...combined.findings, ...combined.errors.map((error) => ({ severity: "high", file: null, line: null, title: "Review error", detail: error, blocking: true }))];
   guard();
   await o.ledger.finishAttempt(evidenceId, {
@@ -110,5 +118,11 @@ async function reviewOne(o: ReviewRunOptions, reviewer: Reviewer): Promise<Revie
 /** Review the revision with every reviewer in parallel; each records its own attempt. */
 export async function runModelReviews(options: ReviewRunOptions): Promise<ReviewerOutcome[]> {
   if (options.reviewers.length === 0) throw new Error("no reviewers configured");
-  return Promise.all(options.reviewers.map((reviewer) => reviewOne(options, reviewer)));
+  const budget = { breached: false };
+  // A failed evidence write must not settle the job while other calls are still billable.
+  const settled = await Promise.allSettled(options.reviewers.map(reviewer => reviewOne(options, reviewer, budget)));
+  return settled.map(result => {
+    if (result.status === "rejected") throw result.reason;
+    return result.value;
+  });
 }

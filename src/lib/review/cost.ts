@@ -17,13 +17,11 @@ export type PriceTable = Readonly<Record<string, ModelPrice>>;
 export const CALL_OVERHEAD_TOKENS = 256;
 
 /**
- * The most tokens one call can be billed for. Input: the prompt's UTF-8 bytes plus the per-call
- * allowance, since the reviewers' tokenizers (byte-level BPE, or byte fallback) never produce more
- * tokens than bytes. Output: the maxTokens the provider enforces. Reservations use this, so the
- * actual cost of a review can't exceed what it reserved; a call sent but never answered is metered at it.
+ * Reserve a full model window or preflight the exact request with CountTokens.
+ * A sent call with unknown usage consumes this entire allowance.
  */
-export function callTokenBound(system: string, user: string, maxOutputTokens: number): TokenUsage {
-  return { inputTokens: Buffer.byteLength(system, "utf8") + Buffer.byteLength(user, "utf8") + CALL_OVERHEAD_TOKENS, outputTokens: maxOutputTokens };
+export function callTokenBound(system: string, user: string, maxOutputTokens: number, inputCeiling?: number): TokenUsage {
+  return { inputTokens: inputCeiling ?? (Buffer.byteLength(system, "utf8") + Buffer.byteLength(user, "utf8") + CALL_OVERHEAD_TOKENS), outputTokens: maxOutputTokens };
 }
 
 export function priceOf(prices: PriceTable, modelId: string): ModelPrice {

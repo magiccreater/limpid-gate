@@ -57,10 +57,10 @@ export interface ReviewRunResult {
 type ReviewOutcomeKind = "reviewed" | "skipped" | { deferUntil: Date };
 
 /**
- * The most a review of `diff` can cost: every chunk's call at its token bound (each chunk's built
- * prompt, and the full output allowance), once per reviewer. What the review then meters can't exceed it.
+ * Reserve each reviewer’s full input allowance and capped output per chunk.
+ * costUsd rounds per reviewer, matching the ledger and fallback charges.
  */
-export function estimateReviewCost(diff: string, reviewers: Reviewer[], prices: PriceTable, limits: ReviewLimits = DEFAULT_REVIEW_LIMITS): number {
+export function estimateReviewCost(diff: string, reviewers: Reviewer[], prices: PriceTable, limits: ReviewLimits = DEFAULT_REVIEW_LIMITS, model?: ReviewModel): number {
   const plan = planChunks(diff, limits);
   if (plan.kind !== "ok") return 0; // too large: no model is called
   const usage = plan.chunks
@@ -69,7 +69,12 @@ export function estimateReviewCost(diff: string, reviewers: Reviewer[], prices: 
       return callTokenBound(prompt.system, prompt.user, MAX_OUTPUT_TOKENS);
     })
     .reduce((u, c) => ({ inputTokens: u.inputTokens + c.inputTokens, outputTokens: u.outputTokens + c.outputTokens }), { inputTokens: 0, outputTokens: 0 });
-  return reviewers.reduce((sum, r) => sum + costUsd(usage, priceOf(prices, r.modelId)), 0);
+  const estimate = reviewers.reduce((sum, r) => {
+    const ceiling = model?.inputCeiling?.(r.modelId);
+    const inputTokens = ceiling === undefined ? usage.inputTokens : ceiling * plan.chunks.length;
+    return sum + costUsd({ inputTokens, outputTokens: usage.outputTokens }, priceOf(prices, r.modelId));
+  }, 0);
+  return Number(estimate.toFixed(6));
 }
 
 const utcDay = (d: Date) => d.toISOString().slice(0, 10);
@@ -123,7 +128,7 @@ async function reviewRevision(deps: ReviewRunnerDeps, job: ReviewJob, deadline: 
   }
 
   const limits = reviews.limits ?? DEFAULT_REVIEW_LIMITS;
-  const estimate = estimateReviewCost(diff, reviews.reviewers, reviews.prices, limits);
+  const estimate = estimateReviewCost(diff, reviews.reviewers, reviews.prices, limits, reviews.model);
   const day = utcDay(now());
   guard();
   if (estimate > reviews.dailyCapUsd) {
@@ -153,9 +158,14 @@ async function reviewRevision(deps: ReviewRunnerDeps, job: ReviewJob, deadline: 
     return { deferUntil: nextUtcDay(now()) };
   }
 
-  let spent = estimate; // if the run throws part-way, its calls may have been billed: count the whole bound
+  const charges = new Map<string, number>();
+  let overage = false;
   try {
-    const outcomes = await runModelReviews({
+    await runModelReviews({
+      onCharge(reviewer, cost, exceeded) {
+        charges.set(reviewer.modelId, cost);
+        overage ||= exceeded;
+      },
       ledger: store,
       revisionId: job.revisionId,
       diff,
@@ -168,11 +178,12 @@ async function reviewRevision(deps: ReviewRunnerDeps, job: ReviewJob, deadline: 
       signal,
       guard,
     });
-    spent = outcomes.reduce((sum, o) => sum + o.costUsd, 0);
   } finally {
-    // Release the reservation whatever happened: what the outcomes metered, or the bound if the run broke off.
+    // Preserve every known charge. Reserve the worst case only for missing measurements.
+    const spent = reviews.reviewers.reduce((sum, r) =>
+      sum + (charges.get(r.modelId) ?? estimateReviewCost(diff, [r], reviews.prices, limits, reviews.model)), 0);
     // If this settle never runs (the process died), the job's next run counts the reservation as spent.
-    await store.settleJobSpend(job.id, reservation, spent);
+    await store.settleJobSpend(job.id, reservation, Number(spent.toFixed(6)), overage);
   }
   return "reviewed";
 }

@@ -145,7 +145,7 @@ export interface ReviewQueue {
    */
   reserveJobBudget(job: ReviewJob, day: string, amountUsd: number, capUsd: number): Promise<string | null>;
   /** Settles that reservation with the actual cost, at most once; false if it was already settled or spent. */
-  settleJobSpend(jobId: number, reservationId: string, actualUsd: number): Promise<boolean>;
+  settleJobSpend(jobId: number, reservationId: string, actualUsd: number, overage?: boolean): Promise<boolean>;
 }
 
 export interface LedgerStore extends GateLedger, ReviewQueue {
@@ -348,7 +348,7 @@ export class MemoryLedgerStore implements LedgerStore {
     lastError: string | null;
     reservation?: { id: string; usd: number; key: string } | null;
   }[] = [];
-  spend = new Map<string, { costUsd: number; reservedUsd: number; reviews: number }>();
+  spend = new Map<string, { overage?: boolean; costUsd: number; reservedUsd: number; reviews: number }>();
   /** The installation row id per GitHub installation id, as Postgres assigns them. */
   private installationIds = new Map<number, number>();
 
@@ -413,7 +413,7 @@ export class MemoryLedgerStore implements LedgerStore {
     const key = `${installationId}:${day}`;
     const s = this.spend.get(key) ?? { costUsd: 0, reservedUsd: 0, reviews: 0 };
     this.spend.set(key, s);
-    if (s.costUsd + s.reservedUsd + amountUsd > capUsd) return false;
+    if (s.overage || s.costUsd + s.reservedUsd + amountUsd > capUsd) return false;
     s.reservedUsd += amountUsd;
     return true;
   }
@@ -423,6 +423,7 @@ export class MemoryLedgerStore implements LedgerStore {
     if (!s) return;
     s.reservedUsd = Math.max(s.reservedUsd - reservedUsd, 0);
     s.costUsd += actualUsd;
+    if (Number(actualUsd.toFixed(6)) > reservedUsd) s.overage = true;
     s.reviews += 1;
   }
 
@@ -431,6 +432,7 @@ export class MemoryLedgerStore implements LedgerStore {
     const s = this.spend.get(r.key)!;
     s.reservedUsd = Math.max(s.reservedUsd - r.usd, 0);
     s.costUsd += actualUsd;
+    if (Number(actualUsd.toFixed(6)) > r.usd) s.overage = true;
     s.reviews += 1;
     j.reservation = null;
   }
@@ -445,9 +447,10 @@ export class MemoryLedgerStore implements LedgerStore {
     return j.reservation.id;
   }
 
-  async settleJobSpend(jobId: number, reservationId: string, actualUsd: number) {
+  async settleJobSpend(jobId: number, reservationId: string, actualUsd: number, overage = false) {
     const j = this.reviewJobs.find((x) => x.id === jobId);
     if (!j?.reservation || j.reservation.id !== reservationId) return false;
+    if (overage) this.spend.get(j.reservation.key)!.overage = true;
     this.releaseReservation(j, actualUsd);
     return true;
   }
@@ -783,8 +786,8 @@ export class PostgresLedgerStore implements LedgerStore {
     return typeof data === "string" && data ? data : null;
   }
 
-  async settleJobSpend(jobId: number, reservationId: string, actualUsd: number) {
-    const { data, error } = await this.db.rpc("limpid_settle_review_job", { p_job: jobId, p_reservation: reservationId, p_actual: actualUsd });
+  async settleJobSpend(jobId: number, reservationId: string, actualUsd: number, overage = false) {
+    const { data, error } = await this.db.rpc("limpid_meter_review_job", { p_job: jobId, p_reservation: reservationId, p_actual: actualUsd, p_overage: overage });
     check(error, "settle review job spend");
     return Boolean(data);
   }
