@@ -32,6 +32,12 @@ Any new push or policy change makes the old proof **stale**. The ledger retains 
 
 Run `npm ci` and `npm run dev`, then open [localhost:3000](http://localhost:3000). Without a backend, the dashboard uses a sanitized recording of the December 14 preview. No AWS or GitHub access is needed for the recording.
 
+Choose **Replay a blocked merge**. The opening shows the recorded failure on PR #5. Everything after **Simulate a fix** is illustrative. Confirm the revision, simulate sign-off, select a new commit or a base update, then choose **Watch it go stale**. Fresh checks alone cannot restore approval. Confirm the new revision to finish. Reset, exit or reload to discard the local simulation. No replay step invokes a model, writes GitHub checks or signs a real PR.
+
+To verify replay isolation, run a production build on localhost port 3181. With Chromium available at `CHROMIUM_PATH` and optional `playwright-core` on `NODE_PATH`, run `node scripts/check-replay.mjs`. The script blocks requests after page load and checks two browser contexts, both change types, keyboard navigation and narrow screens.
+
+To inspect historical evidence separately, follow these steps.
+
 1. Open **codex/v2**. CI passed, but the scanner and both models flagged the change.
 2. Switch to **codex/v3**. The secret scan passed while the reviewers still objected. Compare the reports and blocker counts. A failed review can have zero blocking findings.
 3. Open **Evidence log** for the timeline, or **Review costs** for reported model charges. The two PRs are separate. The recording has no sign-off data.

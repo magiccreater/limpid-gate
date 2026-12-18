@@ -27,7 +27,7 @@ Codex takes over remaining implementation and draft work from Claude and Gemini 
 - [ ] T-023 · Verify preview security, scheduled drain, failed delivery recovery and release evidence · Codex · Include all 12 adversarial checks before release.
 
 - [ ] T-008 · Lambda review worker with two Bedrock reviewers · `functions/` · Codex · #20–22. Schema-validated JSON, invalid output or timeout = fail (test 8), server-side allow-list of reviewer model ids, daily budget cap, cost metering. Uses `src/lib/scanner` and `src/lib/models`.
-- [ ] T-012 · Per-visitor replay of a recorded real run, and the "watch it go stale" button · `src/app/` · Codex · Test 12: public mode can't write check runs and stops at the budget cap.
+- [ ] T-012 · In review on codex/replay · Per-visitor replay of a recorded real run, and the "watch it go stale" button · `src/app/` · Codex · Test 12: public mode can't write check runs and stops at the budget cap.
 - [ ] T-013 · Sign-in, install flow and `.limpid.yml` policy loading · Codex · Exit: a friend installs it on their repo without help; record the install time for the article.
 - [ ] T-014 · Video and article · `docs/notes/` · Codex completes Gemini’s drafts, Chintan records and publishes, Codex fact-checks the draft against the demo run and measured costs · Fill every TODO with measured numbers. Measured so far (T-004, two smoke runs): the gate was first observed pending 3.9 s and 4.8 s after GitHub acknowledged the update; ledger and sign-off invalidation not yet measured.
 
