@@ -41,3 +41,6 @@ Keep v1–v3 immutable. Withdraw the new branch from use.
 
 ## Reviewers
 Claude and Gemini.
+
+## Verification
+The NaN and config export regressions failed on 1f1d424. On 6d3646e all ten demo tests passed with ESLint and TypeScript. The scanner found no issues in the main-to-v4 diff. No Bedrock calls or demo PR were made.

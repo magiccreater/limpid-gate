@@ -6,9 +6,9 @@ Owners follow the table in `AGENTS.md`. Exit checks come from the plan's schedul
 
 ## In progress
 
-- [ ] T-024 · Validate non-finite tax rates and simplify credential handling on a new demo revision · Codex · Approved 2026-12-18 on codex/v4. Keep the v1–v3 record intact.
+- [ ] T-024 · Validate non-finite tax rates and simplify credential handling on a new demo revision · Codex · Pushed codex/v4 at 6d3646e without opening a paid review. Gemini reviewed. Claude review pending.
 
-- [ ] T-009 · Author-family detection and quorum · `src/lib/gate/` · Codex · Tests 6, 7 and 9. Author family is a hint unless the repo has a trusted author record. Uses T-017.
+- [ ] T-009 · Author-family detection and quorum · `src/lib/gate/` · Codex · Tests 6, 7 and 9. Codex branch codex/author-quorum on #23. Trusted server catalog and independent reviewer checks in review.
 
 - [ ] T-020 · Guard reviewer spend before dispatch and contain settlement overages · Codex · since 2026-12-18 · #21 at 6dc6957. See specs/T-020/spec.md.
 - [ ] T-021 · Reject interrupted Bedrock reviews even with valid JSON · Codex · since 2026-12-18 · #22 at 5b3d949. Retain metering.
@@ -17,7 +17,6 @@ Owners follow the table in `AGENTS.md`. Exit checks come from the plan's schedul
 - [ ] T-007 · Gate evaluator over the ledger with attempt numbers · `src/lib/gate/` · Codex · since 2026-12-14 · Tests 2–5 and 10: stale on push or policy change, latest attempt wins, late results never green, pending blocks. Branch `claude/t007-gate-evaluator`.
 
 ## Blocked
-
 
 ## Todo
 

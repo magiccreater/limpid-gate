@@ -29,7 +29,8 @@ import { verifyWebhookSignature } from "./signature";
 
 /** The gate policy the webhook and the jobs route judge by: bound to the configured reviewer models. */
 export function gatePolicyFor(trusted: WebhookDeps["trusted"], reviews?: ReviewConfig): GatePolicy {
-  return policyFromConfig(trusted, reviews?.reviewers.length ?? 0, reviews?.reviewers.map((r) => r.modelId));
+  const policy = policyFromConfig(trusted, reviews?.reviewers.length ?? 0, reviews?.reviewers.map((r) => r.modelId));
+  return policy.minModelFamilies > 0 ? { ...policy, authorFamily: null } : policy;
 }
 
 export interface RepoGitHub extends GateGitHub {

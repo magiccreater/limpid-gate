@@ -14,6 +14,6 @@ Updated: 2026-12-18 by Codex
   - Trusting `check_run.pull_requests[].head.sha`: it's a snapshot; the gate reads the PR's head with `GET /pulls/{n}`.
 - **Assumptions**:
   - The demo's coding agent is an OpenAI-family model; preview evidence for demo #6 shows Amazon Nova and Qwen.
-- **Verification**: lint, typecheck, build and 190 default tests passed. With local Amplify and the same sources all 224 passed, including 34 integration tests. PostgreSQL 16 migration chain and test/sql/review-overage.sql passed in isolation.
+- **PR #23 verification**: lint, typecheck, build and 190 default tests passed. With local Amplify and the same sources all 224 passed, including 34 integration tests. PostgreSQL 16 migration chain and test/sql/review-overage.sql passed in isolation.
 - **Current blocker**: Demo #6 remains split. The demo app can trigger paid model reviews on PR creation.
-- **Next action**: Add regressions, implement v4, bind trusted demo records and verify independent family quorum.
+- **Next action**: Finish independent reviews on T-009 and T-024. v4 is pushed at 6d3646e. Keep demo PRs #5 and #6 unchanged.

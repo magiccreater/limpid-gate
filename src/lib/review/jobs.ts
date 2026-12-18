@@ -13,6 +13,9 @@
  * stopped by the budget waits for the next UTC day without using an attempt.
  */
 import { backoffMs, beforeDeadline, JobDeadlineError, MAX_ATTEMPTS, PUBLISH_MARGIN_MS } from "../gate/jobs";
+import { trustedAuthor } from "../gate/authorship";
+import type { GateGitHub } from "../gate/reconcile";
+import { modelFamilyOf } from "../models/registry";
 import type { LedgerStore, ReviewJob } from "../ledger/store";
 import { planChunks, DEFAULT_REVIEW_LIMITS, type ReviewLimits } from "./chunk";
 import { callTokenBound, costUsd, priceOf, type PriceTable } from "./cost";
@@ -28,6 +31,8 @@ export const REVIEW_LEASE_MS = 120_000;
 export const REVIEW_BUDGET_MS = 45_000;
 
 export interface ReviewConfig {
+  /** Enabled by the deployed configuration. Offline fixtures may omit it. */
+  requireTrustedAuthor?: true;
   reviewers: Reviewer[];
   /** The Bedrock model client (T-008c). Absent: reviews record an error, so the gate stays closed. */
   model?: ReviewModel;
@@ -39,7 +44,7 @@ export interface ReviewConfig {
 
 export interface ReviewRunnerDeps {
   store: LedgerStore;
-  github(githubInstallationId: number, owner: string, repo: string, signal?: AbortSignal): Promise<{ compareDiff?(base: string, head: string, signal?: AbortSignal): Promise<string | null> }>;
+  github(githubInstallationId: number, owner: string, repo: string, signal?: AbortSignal): Promise<Partial<Pick<GateGitHub, "getPull">> & { compareDiff?(base: string, head: string, signal?: AbortSignal): Promise<string | null> }>;
   reviews: ReviewConfig;
 }
 
@@ -122,13 +127,27 @@ async function reviewRevision(deps: ReviewRunnerDeps, job: ReviewJob, deadline: 
   await recordScanEvidence(store, job.revisionId, diff, guard);
   if (reviews.reviewers.length === 0) return "reviewed";
 
+  let reviewers = reviews.reviewers;
+  if (reviews.requireTrustedAuthor) {
+    // The leased job carries a mutable repo name, so re-read GitHub's numeric
+    // repo ID and both SHAs before sending code to any paid reviewer.
+    guard();
+    if (!gh.getPull) throw new Error("cannot verify review authorship without a pull snapshot");
+    const pull = await gh.getPull(job.prNumber, signal);
+    if (pull.state !== "open" || pull.number !== job.prNumber || pull.baseSha !== job.baseSha || pull.headSha !== job.headSha) return "reviewed";
+    const family = trustedAuthor(pull);
+    if (!family) return "reviewed";
+    reviewers = reviewers.filter(r => r.family !== family && modelFamilyOf(r.modelId) === r.family);
+    if (new Set(reviewers.map(r => r.family)).size < 2) return "reviewed";
+  }
+
   if (!reviews.model) {
-    await recordReviewersWithout(store, job, reviews.reviewers, "error", "Reviewer not connected", "No Bedrock model client is configured for reviews.", guard);
+    await recordReviewersWithout(store, job, reviewers, "error", "Reviewer not connected", "No Bedrock model client is configured for reviews.", guard);
     return "reviewed";
   }
 
   const limits = reviews.limits ?? DEFAULT_REVIEW_LIMITS;
-  const estimate = estimateReviewCost(diff, reviews.reviewers, reviews.prices, limits, reviews.model);
+  const estimate = estimateReviewCost(diff, reviewers, reviews.prices, limits, reviews.model);
   const day = utcDay(now());
   guard();
   if (estimate > reviews.dailyCapUsd) {
@@ -136,7 +155,7 @@ async function reviewRevision(deps: ReviewRunnerDeps, job: ReviewJob, deadline: 
     await recordReviewersWithout(
       store,
       job,
-      reviews.reviewers,
+      reviewers,
       "error",
       "Review exceeds the daily budget",
       `This review needs up to $${estimate.toFixed(4)}, more than the whole daily review budget of $${reviews.dailyCapUsd.toFixed(2)}. Split the pull request or get a human review.`,
@@ -149,7 +168,7 @@ async function reviewRevision(deps: ReviewRunnerDeps, job: ReviewJob, deadline: 
     await recordReviewersWithout(
       store,
       job,
-      reviews.reviewers,
+      reviewers,
       "error",
       "Daily review budget reached",
       `This installation's model review budget for ${day} (UTC) is $${reviews.dailyCapUsd.toFixed(2)}; this review needs up to $${estimate.toFixed(4)}. It runs again after 00:00 UTC, or a human can review it.`,
@@ -169,7 +188,7 @@ async function reviewRevision(deps: ReviewRunnerDeps, job: ReviewJob, deadline: 
       ledger: store,
       revisionId: job.revisionId,
       diff,
-      reviewers: reviews.reviewers,
+      reviewers,
       model: reviews.model,
       prices: reviews.prices,
       deadline,
@@ -180,7 +199,7 @@ async function reviewRevision(deps: ReviewRunnerDeps, job: ReviewJob, deadline: 
     });
   } finally {
     // Preserve every known charge. Reserve the worst case only for missing measurements.
-    const spent = reviews.reviewers.reduce((sum, r) =>
+    const spent = reviewers.reduce((sum, r) =>
       sum + (charges.get(r.modelId) ?? estimateReviewCost(diff, [r], reviews.prices, limits, reviews.model)), 0);
     // If this settle never runs (the process died), the job's next run counts the reservation as spent.
     await store.settleJobSpend(job.id, reservation, Number(spent.toFixed(6)), overage);
