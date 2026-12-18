@@ -6,6 +6,8 @@ Owners follow the table in `AGENTS.md`. Exit checks come from the plan's schedul
 
 ## In progress
 
+- [ ] T-011 · Dashboard: PR timeline and evidence ledger · `src/app/` · Codex · In review on codex/dashboard. Read-only sign-off until T-013.
+
 - [ ] T-024 · Validate non-finite tax rates and simplify credential handling on a new demo revision · Codex · Pushed codex/v4 at 6d3646e without opening a paid review. Gemini reviewed. Claude review pending.
 
 - [ ] T-009 · Author-family detection and quorum · `src/lib/gate/` · Codex · Tests 6, 7 and 9. Codex branch codex/author-quorum on #23. Trusted server catalog and independent reviewer checks in review.
@@ -25,7 +27,6 @@ Codex takes over remaining implementation and draft work from Claude and Gemini 
 - [ ] T-023 · Verify preview security, scheduled drain, failed delivery recovery and release evidence · Codex · Include all 12 adversarial checks before release.
 
 - [ ] T-008 · Lambda review worker with two Bedrock reviewers · `functions/` · Codex · #20–22. Schema-validated JSON, invalid output or timeout = fail (test 8), server-side allow-list of reviewer model ids, daily budget cap, cost metering. Uses `src/lib/scanner` and `src/lib/models`.
-- [ ] T-011 · Dashboard: PR timeline and evidence ledger · `src/app/` · Codex
 - [ ] T-012 · Per-visitor replay of a recorded real run, and the "watch it go stale" button · `src/app/` · Codex · Test 12: public mode can't write check runs and stops at the budget cap.
 - [ ] T-013 · Sign-in, install flow and `.limpid.yml` policy loading · Codex · Exit: a friend installs it on their repo without help; record the install time for the article.
 - [ ] T-014 · Video and article · `docs/notes/` · Codex completes Gemini’s drafts, Chintan records and publishes, Codex fact-checks the draft against the demo run and measured costs · Fill every TODO with measured numbers. Measured so far (T-004, two smoke runs): the gate was first observed pending 3.9 s and 4.8 s after GitHub acknowledged the update; ledger and sign-off invalidation not yet measured.
