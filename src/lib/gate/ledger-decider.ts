@@ -18,6 +18,7 @@
  */
 import type { EvidenceStatus, GatePolicy } from "../contracts";
 import type { GateLedger, ReviewQueue } from "../ledger/store";
+import { revisionPolicy } from "./authorship";
 import { evaluateGate } from "./evaluate";
 import { needsReview, policyVersion } from "./policy";
 import type { Decider, ReconcileContext } from "./reconcile";
@@ -43,10 +44,11 @@ export function eligible(run: Pick<ObservedCheckRun, "startedAt">, eligibleSince
 export function ledgerDecider(
   store: GateLedger & Partial<Pick<ReviewQueue, "enqueueReview">>,
   ref: { githubInstallationId: number; owner: string; repo: string },
-  policy: GatePolicy,
+  configured: GatePolicy,
 ): Decider {
-  const version = policyVersion(policy);
   return async (pull, evidenceRuns, ctx: ReconcileContext = {}) => {
+    const policy = revisionPolicy(configured, pull);
+    const version = policyVersion(policy);
     const guard = () => {
       ctx.signal?.throwIfAborted();
       ctx.assertCanPublish?.();

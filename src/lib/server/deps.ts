@@ -33,7 +33,7 @@ export function reviewConfig(
   if (!Number.isFinite(cap) || cap < 0) throw new Error("LIMPID_REVIEW_DAILY_CAP_USD must be a non-negative number");
   const region = env.BEDROCK_REGION?.trim();
   const model = reviewers.length > 0 && region ? bedrockReviewModel(makeClient(region)) : undefined;
-  return { reviewers, prices, dailyCapUsd: cap, model };
+  return { reviewers, prices, dailyCapUsd: cap, model, ...(reviewers.length ? { requireTrustedAuthor: true } : {}) };
 }
 
 /** Start this app's jobs route and stop waiting once the request is on its way. */

@@ -180,6 +180,8 @@ export interface GatePolicy {
    * of the policy version, so replacing a reviewer starts a new revision. Absent: any allow-listed model.
    */
   reviewerModels?: string[];
+  /** Server-resolved author for independent review. Null means unverified. Omitted on legacy and CI-only policies. */
+  authorFamily?: ModelFamily | null;
   /** A human must sign off on this exact revision before the gate passes. */
   humanSignoff: boolean;
 }

@@ -3,7 +3,7 @@
 Updated: 2026-12-18 by Codex
 
 - **Goal**: ship Limpid Gate for the AWS "Amplify Your Ideas" hackathon (submit 2027-01-13).
-- **Current task**: T-020 through T-022 on codex/reviewer-safety, based on #22 and main. Chintan approved this batch. See .ai/tasks.md for the takeover.
+- **Current task**: T-024 on demo codex/v4 and T-009 on codex/author-quorum, approved 2026-12-18. No merges, deployment or paid calls.
 - **Confirmed facts**:
   - Local stack: ledger tables are owned by `amplify_admin`; `service_role` has no TRIGGER privilege, so it can't drop or disable the append-only triggers. Refused Data API calls return `42501` (403 signed in, 401 anon).
   - GitHub App "Limpid Gate" (id 6143323) is installed on `limpid-gate-demo` only; the demo `main` requires `limpid/gate` from it.
@@ -14,6 +14,6 @@ Updated: 2026-12-18 by Codex
   - Trusting `check_run.pull_requests[].head.sha`: it's a snapshot; the gate reads the PR's head with `GET /pulls/{n}`.
 - **Assumptions**:
   - The demo's coding agent is an OpenAI-family model; preview evidence for demo #6 shows Amazon Nova and Qwen.
-- **Verification**: lint, typecheck, build and 190 default tests passed. With local Amplify and the same sources all 224 passed, including 34 integration tests. PostgreSQL 16 migration chain and test/sql/review-overage.sql passed in isolation.
-- **Current blocker**: the local demo #6 run split. Qwen flagged credential exposure and tax validation. Independently reproduced USD NaN for a NaN tax rate in 1f1d424. Do not override the result or rewrite recorded commits.
-- **Next action**: independent reviews, then owner decision on the demo fix and staged verification. No changes to the live database.
+- **PR #23 verification**: lint, typecheck, build and 190 default tests passed. With local Amplify and the same sources all 224 passed, including 34 integration tests. PostgreSQL 16 migration chain and test/sql/review-overage.sql passed in isolation.
+- **Current blocker**: Demo #6 remains split. The demo app can trigger paid model reviews on PR creation.
+- **Next action**: Finish independent reviews on T-009 and T-024. v4 is pushed at 6d3646e. Keep demo PRs #5 and #6 unchanged.

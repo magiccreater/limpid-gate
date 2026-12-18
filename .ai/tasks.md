@@ -6,6 +6,10 @@ Owners follow the table in `AGENTS.md`. Exit checks come from the plan's schedul
 
 ## In progress
 
+- [ ] T-024 · Validate non-finite tax rates and simplify credential handling on a new demo revision · Codex · Pushed codex/v4 at 6d3646e without opening a paid review. Gemini reviewed. Claude review pending.
+
+- [ ] T-009 · Author-family detection and quorum · `src/lib/gate/` · Codex · Tests 6, 7 and 9. Codex branch codex/author-quorum on #23. Trusted server catalog and independent reviewer checks in review.
+
 - [ ] T-020 · Guard reviewer spend before dispatch and contain settlement overages · Codex · since 2026-12-18 · #21 at 6dc6957. See specs/T-020/spec.md.
 - [ ] T-021 · Reject interrupted Bedrock reviews even with valid JSON · Codex · since 2026-12-18 · #22 at 5b3d949. Retain metering.
 - [ ] T-022 · Require grounded review findings on the current diff · Codex · since 2026-12-18 · Reproduce demo #6 and keep #5 blocked. Never convert an unsupported failure into a pass.
@@ -14,8 +18,6 @@ Owners follow the table in `AGENTS.md`. Exit checks come from the plan's schedul
 
 ## Blocked
 
-- [ ] T-024 · Validate non-finite tax rates and simplify credential handling on a new demo revision · Codex · Owner decision required before changing the recorded scenario. Keep the v1–v3 record intact.
-
 ## Todo
 
 Codex takes over remaining implementation and draft work from Claude and Gemini on 2026-12-18. Existing PRs retain their authors. Claude and Gemini independently review Codex changes. Chintan owns final publication and merge decisions.
@@ -23,7 +25,6 @@ Codex takes over remaining implementation and draft work from Claude and Gemini 
 - [ ] T-023 · Verify preview security, scheduled drain, failed delivery recovery and release evidence · Codex · Include all 12 adversarial checks before release.
 
 - [ ] T-008 · Lambda review worker with two Bedrock reviewers · `functions/` · Codex · #20–22. Schema-validated JSON, invalid output or timeout = fail (test 8), server-side allow-list of reviewer model ids, daily budget cap, cost metering. Uses `src/lib/scanner` and `src/lib/models`.
-- [ ] T-009 · Author-family detection and quorum · `src/lib/gate/` · Codex · Tests 6, 7 and 9. Author family is a hint unless the repo has a trusted author record. Uses T-017.
 - [ ] T-011 · Dashboard: PR timeline and evidence ledger · `src/app/` · Codex
 - [ ] T-012 · Per-visitor replay of a recorded real run, and the "watch it go stale" button · `src/app/` · Codex · Test 12: public mode can't write check runs and stops at the budget cap.
 - [ ] T-013 · Sign-in, install flow and `.limpid.yml` policy loading · Codex · Exit: a friend installs it on their repo without help; record the install time for the article.
