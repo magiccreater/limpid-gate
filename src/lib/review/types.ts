@@ -38,12 +38,16 @@ export interface ReviewModelRequest {
 }
 
 export interface ReviewModelResponse {
+  /** Provider interruption or rejected preflight. Never interpret the text as a verdict. */
+  error?: string;
   text: string;
   usage: TokenUsage;
 }
 
 /** A model behind Bedrock's Converse API (T-008c); faked in tests. */
 export interface ReviewModel {
+  /** Reserve the full input window when a provider cannot count the prompt. */
+  inputCeiling?(modelId: string): number | undefined;
   complete(request: ReviewModelRequest): Promise<ReviewModelResponse>;
 }
 

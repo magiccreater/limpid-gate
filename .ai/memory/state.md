@@ -3,7 +3,7 @@
 Updated: 2026-12-18 by Codex
 
 - **Goal**: ship Limpid Gate for the AWS "Amplify Your Ideas" hackathon (submit 2027-01-13).
-- **Current task**: T-020 (review budget). Planning on codex/completion-plan. See .ai/tasks.md for the takeover.
+- **Current task**: T-020 through T-022 on codex/reviewer-safety, based on #22 and main. Chintan approved this batch. See .ai/tasks.md for the takeover.
 - **Confirmed facts**:
   - Local stack: ledger tables are owned by `amplify_admin`; `service_role` has no TRIGGER privilege, so it can't drop or disable the append-only triggers. Refused Data API calls return `42501` (403 signed in, 401 anon).
   - GitHub App "Limpid Gate" (id 6143323) is installed on `limpid-gate-demo` only; the demo `main` requires `limpid/gate` from it.
@@ -14,5 +14,6 @@ Updated: 2026-12-18 by Codex
   - Trusting `check_run.pull_requests[].head.sha`: it's a snapshot; the gate reads the PR's head with `GET /pulls/{n}`.
 - **Assumptions**:
   - The demo's coding agent is an OpenAI-family model; preview evidence for demo #6 shows Amazon Nova and Qwen.
-- **Current blocker**: #21 accepts over-reservation charges silently. #22 accepts truncated responses. Demo #6 received unsupported findings despite a clean scan.
-- **Next action**: Verify the T-020 plan with Chintan, reproduce on isolated PostgreSQL and test a forward migration. No changes to the live database.
+- **Verification**: lint, typecheck, build and 189 tests passed. 34 Amplify integration tests skipped. PostgreSQL 16 migration chain and test/sql/review-overage.sql passed in isolation.
+- **Current blocker**: the local demo #6 run split. Qwen flagged credential exposure and tax validation. Independently reproduced USD NaN for a NaN tax rate in 1f1d424. Do not override the result or rewrite recorded commits.
+- **Next action**: independent reviews, then owner decision on the demo fix and staged verification. No changes to the live database.

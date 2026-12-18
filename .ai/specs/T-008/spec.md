@@ -154,16 +154,17 @@ Converged 2026-12-14 (Claude).
 
 ## What
 - **Dependency:** `@aws-sdk/client-bedrock-runtime` (Chintan approved it on 2026-12-14). Credentials come from the SDK's default chain: the environment's role when deployed, the local profile otherwise.
-- **Adapter** (`src/lib/review/bedrock.ts`): one Converse request per chunk. The system prompt is the instructions, the user turn is the diff, `maxTokens` is the output cap, `temperature` is 0, and the call's abort signal is passed through. The SDK makes no retries (`maxAttempts: 1`), because a retry would bill again and every call has its own deadline.
+- **Adapter** (`src/lib/review/bedrock.ts`): one Converse request per chunk. The system prompt is the instructions, the user turn is the diff, `maxTokens` is the output cap, `temperature` is omitted, and the call's abort signal is passed through. The SDK makes no retries (`maxAttempts: 1`), because a retry would bill again and every call has its own deadline.
 - **Wiring:** `reviewConfig` builds the client only when reviewers are configured and `BEDROCK_REGION` is set. The app's Bedrock integration `reviewer_models` sets that variable: it is connected to preview, covers every model, and has no `--arn`.
 - **Metering:**
+  - Reserve the full Nova Pro or Qwen3 Coder context window per chunk. For other models, count the exact input with Bedrock before sending. Refuse unverified bounds. Only end_turn can return a verdict.
   - A reply without token usage is refused.
   - A call that was sent and then failed or timed out is metered at its token bound (from T-008b's hard cap), because Bedrock may still bill it.
   - A call that was never sent (aborted first) costs nothing.
-  - The reservation is T-008b's bound (each chunk's built prompt in UTF-8 bytes plus 256 tokens, and `maxTokens`), so a review where every call fails still fits inside it.
+  - The reservation covers each verified input allowance and `maxTokens`, so a review where every call fails still fits inside it.
 
 ## Acceptance criteria
-- AC-201: one Converse request carries the system prompt, the user turn, the output cap, temperature 0 and the abort signal.
+- AC-201: one Converse request carries the system prompt, the user turn, the output cap and the abort signal. Omit temperature for Kimi compatibility.
 - AC-202: text split across content blocks is joined before parsing.
 - AC-203: a refused call (no access, throttled) is an error, never a pass, and is metered at its token bound.
 - AC-204: a reply without token usage is refused.

@@ -14,6 +14,8 @@ Owners follow the table in `AGENTS.md`. Exit checks come from the plan's schedul
 
 ## Blocked
 
+- [ ] T-024 · Validate non-finite tax rates and simplify credential handling on a new demo revision · Codex · Owner decision required before changing the recorded scenario. Keep the v1–v3 record intact.
+
 ## Todo
 
 Codex takes over remaining implementation and draft work from Claude and Gemini on 2026-12-18. Existing PRs retain their authors. Claude and Gemini independently review Codex changes. Chintan owns final publication and merge decisions.

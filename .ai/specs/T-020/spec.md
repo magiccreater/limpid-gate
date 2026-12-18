@@ -48,9 +48,9 @@ Pause review dispatch, keep all recorded costs and locks, and revert the worker 
 Claude and Gemini independently review the exact head before Chintan decides whether to merge.
 
 ## Tasks
-- [ ] Reproduce unexpected settlement and add isolated regression tests.
-- [ ] Verify provider bounds and implement guarded dispatch and atomic settlement.
-- [ ] Exercise retry, concurrency, rollover and accounting. Run lint, typecheck, tests and build.
+- [x] Reproduce unexpected settlement and add isolated regression tests.
+- [x] Verify provider bounds and implement guarded dispatch and atomic settlement.
+- [x] Exercise retry, concurrency, rollover and accounting. Run lint, typecheck, tests and build.
 
 ## Convergence
-Pending implementation and independent verification.
+PostgreSQL 16 and Vitest regressions pass. Bedrock rejected CountTokens for both preview models. Reserve their published full context windows and capped output. Record any unexpected charge and freeze new reservations. Calls already in flight may still complete. Independent review pending.
