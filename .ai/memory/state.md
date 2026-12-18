@@ -3,7 +3,7 @@
 Updated: 2026-12-18 by Codex
 
 - **Goal**: ship Limpid Gate for the AWS "Amplify Your Ideas" hackathon (submit 2027-01-13).
-- **Current task**: T-024 on demo codex/v4 and T-009 on codex/author-quorum, approved 2026-12-18. No merges, deployment or paid calls.
+- **Current task**: T-011 responsive dashboard approved on codex/dashboard, based on PR #24. Read-only demo repository data. No paid calls, deployment, or merge.
 - **Confirmed facts**:
   - Local stack: ledger tables are owned by `amplify_admin`; `service_role` has no TRIGGER privilege, so it can't drop or disable the append-only triggers. Refused Data API calls return `42501` (403 signed in, 401 anon).
   - GitHub App "Limpid Gate" (id 6143323) is installed on `limpid-gate-demo` only; the demo `main` requires `limpid/gate` from it.
@@ -16,4 +16,4 @@ Updated: 2026-12-18 by Codex
   - The demo's coding agent is an OpenAI-family model; preview evidence for demo #6 shows Amazon Nova and Qwen.
 - **PR #23 verification**: lint, typecheck, build and 190 default tests passed. With local Amplify and the same sources all 224 passed, including 34 integration tests. PostgreSQL 16 migration chain and test/sql/review-overage.sql passed in isolation.
 - **Current blocker**: Demo #6 remains split. The demo app can trigger paid model reviews on PR creation.
-- **Next action**: Finish independent reviews on T-009 and T-024. v4 is pushed at 6d3646e. Keep demo PRs #5 and #6 unchanged.
+- **Next action**: Build and verify desktop and mobile dashboard views. Authentication and sign-off writes belong to T-013.
