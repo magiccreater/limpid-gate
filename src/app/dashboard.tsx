@@ -14,10 +14,12 @@ import {
   type Status,
   type Pull,
 } from "../lib/dashboard/data";
+import { Replay } from "./replay";
+import styles from "./replay.module.css";
 import { Brand, Icon } from "./icons";
 
 const github = "https://github.com/" + repository;
-const views = ["Pull requests", "Evidence log", "Review costs"] as const;
+const views = ["Pull requests", "Evidence log", "Review costs", "Replay"] as const;
 type View = (typeof views)[number];
 const labels = { pass: "Passed", fail: "Failed", error: "Error", running: "Running", pending: "Pending" };
 const bad = (s: Status) => s === "fail" || s === "error";
@@ -327,7 +329,7 @@ export function DashboardView({ data }: { data: Dashboard }) {
           <small>Workspace</small>
           {views.map((v, i) => (
             <button key={v} aria-current={view === v ? "page" : undefined} onClick={() => navigate(v)}>
-              <Icon name={i === 0 ? "pull" : i === 1 ? "log" : "chart"} />
+              <Icon name={i === 0 ? "pull" : i === 1 ? "log" : i === 2 ? "chart" : "refresh"} />
               {v}
             </button>
           ))}
@@ -337,7 +339,7 @@ export function DashboardView({ data }: { data: Dashboard }) {
           {pulls.map((p) => (
             <button
               key={p.number}
-              aria-pressed={p === pull && view !== "Review costs"}
+              aria-pressed={p === pull && view !== "Review costs" && view !== "Replay"}
               onClick={() => {
                 setNumber(p.number);
                 navigate("Pull requests");
@@ -363,7 +365,7 @@ export function DashboardView({ data }: { data: Dashboard }) {
         <div className="source">
           <Icon name="database" />
           <div>
-            {recorded ? "Recorded demo" : "Demo ledger"}
+            {view === "Replay" ? "Local replay" : recorded ? "Recorded demo" : "Demo ledger"}
             <small>Read-only workspace</small>
           </div>
         </div>
@@ -391,82 +393,99 @@ export function DashboardView({ data }: { data: Dashboard }) {
             limpid-gate-demo <Icon name="right" size={13} />
           </span>
           {view}
-          <span className="mode">{recorded ? "Recorded demo" : "Ledger snapshot"}</span>
-          <button
-            className="refresh"
-            aria-label="Refresh data"
-            title="Refresh data"
-            aria-busy={busy}
-            onClick={() => start(() => router.refresh())}
-          >
-            <Icon name="refresh" />
-          </button>
-        </header>
-        <main tabIndex={-1}>
-          {data.source === "unavailable" && (
-            <p role="status" className="warning">
-              Ledger unavailable. Showing the recorded demo.
-            </p>
-          )}
-          {!pull ? (
-            <div className="panel empty">
-              <h2>No demo evidence yet</h2>
-              <p>Refresh after the first supported revision is recorded.</p>
-              <button className="link history" onClick={() => setShowSample(true)}>
-                Open recorded demo <Icon name="arrow" />
-              </button>
-            </div>
-          ) : view === "Review costs" ? (
-            <Costs pulls={pulls} />
+          {view === "Replay" ? (
+            <span className="mode">Local replay</span>
           ) : (
             <>
-              <div className="titleRow">
-                <div>
-                  <h1>
-                    Demo{": "}
-                    {pull.branch} <span>#{pull.number}</span>
-                  </h1>
-                  <div className="meta">
-                    <Icon name="branch" size={15} />
-                    <code>{pull.branch}</code>
-                    <Icon name="arrow" size={14} />
-                    <code title={base}>main</code>
-                    <a href={github + "/commit/" + pull.head} target="_blank" rel="noreferrer">
-                      <Icon name="commit" size={16} />
-                      {pull.head.slice(0, 7)}
-                    </a>
-                  </div>
-                </div>
-                <a className="github" href={github + "/pull/" + pull.number} target="_blank" rel="noreferrer">
-                  View on GitHub <Icon name="external" size={15} />
-                </a>
-              </div>
-              {view === "Pull requests" && (
-                <>
-                  <Gate pull={pull} />
-                  <div className="sectionTitle">
-                    <h2>Model reviews</h2>
-                    <button className="link" onClick={() => navigate("Review costs")}>
-                      View costs <Icon name="right" size={13} />
-                    </button>
-                  </div>
-                  <Reviews checks={pull.revisions[0].checks} />
-                </>
-              )}
-              {view === "Evidence log" && <Timeline pull={pull} recorded={recorded} />}
-              <Evidence key={view + pull.number} pull={pull} all={view === "Evidence log"} />
-              {view === "Pull requests" && (
-                <button className="link history" onClick={() => navigate("Evidence log")}>
-                  View revision timeline <Icon name="arrow" size={15} />
-                </button>
-              )}
+              <span className="mode">{recorded ? "Recorded demo" : "Ledger snapshot"}</span>
+              <button
+                className="refresh"
+                aria-label="Refresh data"
+                title="Refresh data"
+                aria-busy={busy}
+                onClick={() => start(() => router.refresh())}
+              >
+                <Icon name="refresh" />
+              </button>
             </>
           )}
-          <footer>
-            {recorded
-              ? "Recorded preview · 14 Dec 2026 · Results may differ from GitHub today."
-              : "Latest stored results for the published demo heads. Refresh to check for updates."}
-          </footer>
+        </header>
+        <main tabIndex={-1}>
+          {view === "Replay" ? (
+            <Replay exit={() => navigate("Pull requests")} />
+          ) : (
+            <>
+              {view === "Pull requests" && (
+                <button className={styles.launch} onClick={() => navigate("Replay")}>
+                  <Icon name="refresh" /> Replay a blocked merge <Icon name="arrow" />
+                </button>
+              )}
+              {data.source === "unavailable" && (
+                <p role="status" className="warning">
+                  Ledger unavailable. Showing the recorded demo.
+                </p>
+              )}
+              {!pull ? (
+                <div className="panel empty">
+                  <h2>No demo evidence yet</h2>
+                  <p>Refresh after the first supported revision is recorded.</p>
+                  <button className="link history" onClick={() => setShowSample(true)}>
+                    Open recorded demo <Icon name="arrow" />
+                  </button>
+                </div>
+              ) : view === "Review costs" ? (
+                <Costs pulls={pulls} />
+              ) : (
+                <>
+                  <div className="titleRow">
+                    <div>
+                      <h1>
+                        Demo{": "}
+                        {pull.branch} <span>#{pull.number}</span>
+                      </h1>
+                      <div className="meta">
+                        <Icon name="branch" size={15} />
+                        <code>{pull.branch}</code>
+                        <Icon name="arrow" size={14} />
+                        <code title={base}>main</code>
+                        <a href={github + "/commit/" + pull.head} target="_blank" rel="noreferrer">
+                          <Icon name="commit" size={16} />
+                          {pull.head.slice(0, 7)}
+                        </a>
+                      </div>
+                    </div>
+                    <a className="github" href={github + "/pull/" + pull.number} target="_blank" rel="noreferrer">
+                      View on GitHub <Icon name="external" size={15} />
+                    </a>
+                  </div>
+                  {view === "Pull requests" && (
+                    <>
+                      <Gate pull={pull} />
+                      <div className="sectionTitle">
+                        <h2>Model reviews</h2>
+                        <button className="link" onClick={() => navigate("Review costs")}>
+                          View costs <Icon name="right" size={13} />
+                        </button>
+                      </div>
+                      <Reviews checks={pull.revisions[0].checks} />
+                    </>
+                  )}
+                  {view === "Evidence log" && <Timeline pull={pull} recorded={recorded} />}
+                  <Evidence key={view + pull.number} pull={pull} all={view === "Evidence log"} />
+                  {view === "Pull requests" && (
+                    <button className="link history" onClick={() => navigate("Evidence log")}>
+                      View revision timeline <Icon name="arrow" size={15} />
+                    </button>
+                  )}
+                </>
+              )}
+              <footer>
+                {recorded
+                  ? "Recorded preview · 14 Dec 2026 · Results may differ from GitHub today."
+                  : "Latest stored results for the published demo heads. Refresh to check for updates."}
+              </footer>
+            </>
+          )}
         </main>
       </div>
     </div>
