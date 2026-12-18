@@ -3,7 +3,7 @@ id: T-011
 type: feature
 title: Read-only PR dashboard
 risk: high
-status: draft
+status: in_review
 ---
 
 ## Why
@@ -33,7 +33,7 @@ One bounded server-side query on access, no model or GitHub calls, no secrets in
 Missing current revision, superseded attempt, unknown model, unavailable ledger, unrecorded sign-off, pending evidence, stale decision, multiple installations.
 
 ## Out of scope
-T-012 replay controls, T-013 sign-in and sign-off writes, deployments, paid reviews, and merging.
+T-012 replay controls, T-013 sign-in and sign-off writes, deployments and merging.
 
 ## Impact
 Home page, styling and server-only read projection. No webhook, worker, schema or authorization changes.
@@ -46,3 +46,4 @@ Revert the dashboard commit to restore the landing page. No data migration.
 
 ## Reviewers
 Gemini and Claude independently review the PR.
+An additional one-time Nova Pro and Qwen source review was approved with a combined US$0.10 estimated limit and no retries.

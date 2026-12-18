@@ -3,7 +3,7 @@
 Updated: 2026-12-18 by Codex
 
 - **Goal**: ship Limpid Gate for the AWS "Amplify Your Ideas" hackathon (submit 2027-01-13).
-- **Current task**: T-011 responsive dashboard approved on codex/dashboard, based on PR #24. Read-only demo repository data. No paid calls, deployment, or merge.
+- **Current task**: T-011 responsive dashboard approved on codex/dashboard, based on PR #24. Read-only demo repository data. Local checks passed. Additional Nova Pro and Qwen reviews authorized up to US$0.10 estimated combined, no retries. No deployment or merge.
 - **Confirmed facts**:
   - Local stack: ledger tables are owned by `amplify_admin`; `service_role` has no TRIGGER privilege, so it can't drop or disable the append-only triggers. Refused Data API calls return `42501` (403 signed in, 401 anon).
   - GitHub App "Limpid Gate" (id 6143323) is installed on `limpid-gate-demo` only; the demo `main` requires `limpid/gate` from it.

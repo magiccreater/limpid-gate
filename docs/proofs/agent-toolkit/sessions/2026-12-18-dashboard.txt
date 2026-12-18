@@ -1,0 +1,35 @@
+$ date -u
+Fri Dec 18 05:14:01 UTC 2026
+$ aws agent-toolkit list-installed-skills --query "skills[?name=='aws-amplify'].{agent:agent,name:name}" --output json
+[
+    {
+        "agent": "Universal (Codex, Devin, Gemini CLI, OpenCode, Windsurf)",
+        "name": "aws-amplify"
+    },
+    {
+        "agent": "Claude Code",
+        "name": "aws-amplify"
+    },
+    {
+        "agent": "Cline",
+        "name": "aws-amplify"
+    },
+    {
+        "agent": "OpenClaw",
+        "name": "aws-amplify"
+    }
+]
+
+$ head -2 ~/.agents/skills/aws-amplify/SKILL.md
+---
+name: aws-amplify
+$ cat ~/.agents/skills/aws-amplify/.aws-skill-metadata
+{"version": "v3"}
+
+$ aws amplifygen3 local status --query data.endpoint --output text
+http://localhost:3001
+$ node live.cjs
+Private source, decision and sign-off markers absent from server response
+Current revision total matches the two seeded attempts
+Three stale attempts isolated, including the prior signed revision
+Only the latest counting attempt is current

@@ -6,7 +6,7 @@ Owners follow the table in `AGENTS.md`. Exit checks come from the plan's schedul
 
 ## In progress
 
-- [ ] T-011 · Dashboard: PR timeline and evidence ledger · `src/app/` · Codex · Approved 2026-12-18 on codex/dashboard. Read-only sign-off until T-013.
+- [ ] T-011 · Dashboard: PR timeline and evidence ledger · `src/app/` · Codex · In review on codex/dashboard. Read-only sign-off until T-013.
 
 - [ ] T-024 · Validate non-finite tax rates and simplify credential handling on a new demo revision · Codex · Pushed codex/v4 at 6d3646e without opening a paid review. Gemini reviewed. Claude review pending.
 
