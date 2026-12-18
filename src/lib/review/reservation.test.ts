@@ -51,3 +51,13 @@ it("T-020 AC-003: an evidence write error cannot hide an overrun under the aggre
   });
   expect([...store.spend.values()]).toMatchObject([{ costUsd: 0.005202, overage: true, reservedUsd: 0 }]);
 });
+
+it("T-020 AC-002: reservation matches the sum of individually rounded fallback charges", async () => {
+  const { estimateReviewCost } = await import("./jobs");
+  const reviewers = [{ modelId: "a", family: "qwen" }, { modelId: "b", family: "amazon-nova" }] as const;
+  const price = { inputPerMillion: 24.69132, outputPerMillion: 0 };
+  const model = { inputCeiling: () => 5000, complete: async () => { throw new Error("not invoked"); } };
+  const estimate = (ids: typeof reviewers[number][]) => estimateReviewCost("+example", ids, { a: price, b: price }, undefined, model);
+  expect(estimate([...reviewers])).toBe(0.246914);
+  expect(estimate([...reviewers])).toBe(estimate([reviewers[0]]) + estimate([reviewers[1]]));
+});

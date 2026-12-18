@@ -57,8 +57,8 @@ export interface ReviewRunResult {
 type ReviewOutcomeKind = "reviewed" | "skipped" | { deferUntil: Date };
 
 /**
- * The most a review of `diff` can cost: every chunk's call at its token bound (each chunk's built
- * prompt, and the full output allowance), once per reviewer. What the review then meters can't exceed it.
+ * Reserve each reviewer’s full input allowance and capped output per chunk.
+ * costUsd rounds per reviewer, matching the ledger and fallback charges.
  */
 export function estimateReviewCost(diff: string, reviewers: Reviewer[], prices: PriceTable, limits: ReviewLimits = DEFAULT_REVIEW_LIMITS, model?: ReviewModel): number {
   const plan = planChunks(diff, limits);

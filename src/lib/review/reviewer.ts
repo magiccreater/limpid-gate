@@ -90,11 +90,11 @@ export async function reviewChunk(
     call.catch(() => {}); // if the timeout wins, a later failure of the abandoned call is expected
     // Cancellation first: when both have settled, the race takes the earlier entry.
     const response = await Promise.race([stopped, call]);
-    // A reply that lands as the call is cancelled is not accepted.
-    if (controller.signal.aborted) return { status: "error", summary: "", findings: [], usage: response.usage, error: reasonText(controller.signal.reason) };
     if (response.usage.inputTokens > bound.inputTokens || response.usage.outputTokens > bound.outputTokens) {
       return { status: "error", summary: "", findings: [], usage: response.usage, overage: true, error: "Provider exceeded the reserved token bound" };
     }
+    // A reply that lands as the call is cancelled is not accepted.
+    if (controller.signal.aborted) return { status: "error", summary: "", findings: [], usage: response.usage, error: reasonText(controller.signal.reason) };
     if (response.error) return { status: "error", summary: "", findings: [], usage: response.usage, error: response.error };
     const parsed = parseVerdict(response.text);
     if (!parsed.ok) return { status: "error", summary: "", findings: [], usage: response.usage, error: `invalid reviewer output: ${parsed.error}` };

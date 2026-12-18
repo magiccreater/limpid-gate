@@ -14,6 +14,6 @@ Updated: 2026-12-18 by Codex
   - Trusting `check_run.pull_requests[].head.sha`: it's a snapshot; the gate reads the PR's head with `GET /pulls/{n}`.
 - **Assumptions**:
   - The demo's coding agent is an OpenAI-family model; preview evidence for demo #6 shows Amazon Nova and Qwen.
-- **Verification**: lint, typecheck, build and 189 tests passed. 34 Amplify integration tests skipped. PostgreSQL 16 migration chain and test/sql/review-overage.sql passed in isolation.
+- **Verification**: lint, typecheck, build and 190 default tests passed. With local Amplify and the same sources all 224 passed, including 34 integration tests. PostgreSQL 16 migration chain and test/sql/review-overage.sql passed in isolation.
 - **Current blocker**: the local demo #6 run split. Qwen flagged credential exposure and tax validation. Independently reproduced USD NaN for a NaN tax rate in 1f1d424. Do not override the result or rewrite recorded commits.
 - **Next action**: independent reviews, then owner decision on the demo fix and staged verification. No changes to the live database.
