@@ -5,7 +5,9 @@ import { REVIEWER_ALLOW_LIST } from "../review/allowlist";
 export const repository = "magiccreater/limpid-gate-demo";
 export const repoId = 1489968744;
 export const base = "f457f3ca9bd05cbf03508ac28d55dbfdb26d5c23";
+export const demoNumbers = [7, 6, 5] as const;
 const demos = [
+  { number: 7, branch: "codex/v4", head: "6d3646e373431fa9f97ab1643530245ee70935fa" },
   { number: 6, branch: "codex/v3", head: "1f1d424a1addd58eb05ff05f771cc42618cf2b2c" },
   { number: 5, branch: "codex/v2", head: "d5ac598643fb4e49c5d23f08fb872a1d2ed7eb3a" },
 ];
@@ -35,7 +37,7 @@ export type Revision = {
   checks: Check[];
 };
 export type Pull = (typeof demos)[number] & { revisions: Revision[] };
-export type Dashboard = { source: "ledger" | "recorded" | "unavailable"; pulls: Pull[] };
+export type Dashboard = { source: "ledger" | "recorded" | "unavailable"; pulls: Pull[]; requiredFamilies?: number };
 export const total = (checks: Check[]) => checks.reduce((sum, c) => sum + c.micros, 0);
 export const usd = (micros: number) => "$" + (micros / 1_000_000).toFixed(6);
 
@@ -43,9 +45,13 @@ function sample(kind: Check["kind"], name: string, status: Status, blocks = 0, m
   return { kind, name, status, blocks, micros, detail, time: null, attempt: 1, stale: false };
 }
 
-// Sanitized December 14 preview ledger. These are separate PRs, not successive
-// revisions of one PR. The recording did not include sign-offs or event times.
-export const recorded: Pull[] = demos.map((demo) => ({
+// Sanitized December 14 preview ledger (PRs #5 and #6 only; #7 codex/v4 was
+// opened later and appears in live ledger mode without invented offline data).
+// These are separate PRs, not successive revisions of one PR. The recording
+// did not include sign-offs or event times.
+export const recorded: Pull[] = demos
+  .filter((demo) => demo.number === 6 || demo.number === 5)
+  .map((demo) => ({
   ...demo,
   revisions: [
     {
@@ -157,7 +163,7 @@ function precise(time: string) {
   return instant(time).slice(0, 19) + "." + fraction.padEnd(6, "0").slice(0, 6) + "Z";
 }
 
-// Both pinned heads have a reviewed OpenAI author record.
+// All pinned demo heads have a reviewed OpenAI author record.
 export function independentPasses(checks: Check[]) {
   return new Set(
     checks
@@ -172,6 +178,36 @@ export function independentPasses(checks: Check[]) {
       )
       .map((c) => c.family),
   ).size;
+}
+
+export function stageStatus(checks: Check[]): Status {
+  if (checks.some((c) => c.status === "fail" || c.status === "error" || c.blocks > 0)) return "fail";
+  if (checks.some((c) => c.status === "running")) return "running";
+  return checks.length > 0 && checks.every((c) => c.status === "pass") ? "pass" : "pending";
+}
+
+export function gateStages(rev: Revision, requiredFamilies = 2) {
+  const active = rev.checks.filter((c) => !c.stale);
+  const ci = stageStatus(active.filter((c) => c.kind === "ci_check"));
+  const secret = stageStatus(active.filter((c) => c.kind === "secret_scan"));
+  const votes = active.filter((c) => c.kind === "model_review");
+  let reviews = stageStatus(votes);
+  if (reviews === "pass") {
+    const threshold = Math.max(2, requiredFamilies);
+    if (independentPasses(votes) < threshold) {
+      reviews = "pending";
+    } else if (rev.decision === "pending" && ci === "pass" && secret === "pass" && rev.signed) {
+      // Never show every stage passed while the recorded gate decision is still pending.
+      reviews = "pending";
+    }
+  }
+  const signoff: Status = rev.signed ? "pass" : "pending";
+  return [
+    ["CI checks", ci],
+    ["Secret scan", secret],
+    ["Model reviews", reviews],
+    ["Human sign-off", signoff],
+  ] as const;
 }
 
 function revision(row: RevisionRow, current: boolean): Revision {
@@ -230,6 +266,8 @@ export function project(rows: Repo[]): Pull[] {
   });
 }
 
+export const DASHBOARD_CACHE_TTL_MS = 20_000;
+
 export async function dashboard(read?: () => Promise<Repo[]>): Promise<Dashboard> {
   if (!read) return { source: "recorded", pulls: recorded };
   try {
@@ -237,4 +275,30 @@ export async function dashboard(read?: () => Promise<Repo[]>): Promise<Dashboard
   } catch {
     return { source: "unavailable", pulls: recorded };
   }
+}
+
+/** Cache successful ledger reads for `ttlMs` (default 20 s) and deduplicate concurrent misses. */
+export function cachedDashboard(
+  read: () => Promise<Repo[]>,
+  ttlMs = DASHBOARD_CACHE_TTL_MS,
+  now: () => number = Date.now,
+) {
+  let cached: { value: Dashboard; expiresAt: number } | null = null;
+  let inFlight: Promise<Dashboard> | null = null;
+  return async (): Promise<Dashboard> => {
+    if (cached && now() < cached.expiresAt) return cached.value;
+    if (inFlight) return inFlight;
+    const run = dashboard(read).then((value) => {
+      if (value.source === "ledger") {
+        cached = { value, expiresAt: now() + ttlMs };
+      }
+      return value;
+    });
+    inFlight = run;
+    try {
+      return await run;
+    } finally {
+      if (inFlight === run) inFlight = null;
+    }
+  };
 }
