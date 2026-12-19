@@ -90,3 +90,60 @@ Converged 2026-12-14 (Claude), for part a.
   - ignoring the deadline;
   - allowing an oversized file;
   - ignoring chunk errors.
+
+---
+
+# T-008b · Review jobs, budget and wiring
+
+## What
+- **Migration** `20261214020000_review_jobs_and_budget.sql` (a new file):
+  - `review_jobs`: one job per revision, leased and retried like reconcile jobs.
+  - `review_spend`: daily spend per installation.
+  - Five helpers, all `service_role` only: enqueue, take, finish, reserve budget, settle spend.
+- **Policy:** with `LIMPID_REVIEWER_MODELS` set, `policyFromConfig` turns on three things: the secret scan (block), the pattern scan (warn), and one passing review per configured family. Unset, nothing changes, and the policy version stays the same.
+- **Decider:** when the policy needs reviews, it queues a review job for the revision (idempotent).
+- **Review job** (`src/lib/review/jobs.ts`):
+  1. Skip the job if the revision is no longer current.
+  2. Fetch GitHub's three-dot `base...head` diff (`compareDiff`, with a 2 MB cap and a timeout).
+  3. Record the scan evidence.
+  4. Reserve the estimated cost under the daily cap.
+  5. Run the reviewers within the job deadline (the run's 45 s budget, or 15 s before the lease ends).
+  6. Settle the actual cost and queue a reconcile.
+- **What fails closed:**
+  - An unavailable diff fails the scans and every review.
+  - A missing model client, or the budget being reached, records `error`.
+  - A stalled job writes nothing after its deadline.
+- **Drain route:** runs one review job, then the reconcile jobs, inside the 60 s limit.
+- **Webhook:** when reviewers are configured, it starts the drain route on its own origin and doesn't wait for it.
+
+## Acceptance criteria
+- AC-101: with reviewers configured, the gate queues one review per revision and stays pending until it runs.
+- AC-102: a review job scans and reviews the exact base...head diff; with CI passing, demo v3 then passes.
+- AC-103: on demo v2 the gate fails even with both reviewers saying pass.
+- AC-104: a diff GitHub can't provide fails the scan and every review.
+- AC-105: with no model client, configured reviews record `error`.
+- AC-106: over the daily cap, no model is called and the reviews record `error`; the reservation is released and the actual cost recorded.
+- AC-107: a job for a revision the PR has moved past is skipped, with nothing scanned or reviewed.
+- AC-108: a GitHub failure retries with backoff, and the job is dead after the last attempt.
+- AC-109: a job stalled past its deadline records a retry and writes no evidence afterwards.
+- AC-110: the webhook starts the jobs route only when reviewers are configured.
+- AC-111 to AC-113 (Postgres):
+  - anon is refused on the tables and helpers;
+  - there is one job per revision, and only the lease holder records an outcome;
+  - concurrent reservations never exceed the cap, and settling releases the reservation.
+- AC-114 (Codex P1 on #21): the policy names the configured reviewer models, so replacing one (same count) changes the policy version: a new revision, pending, with its own review job. Only reviews by the named models count.
+- AC-115 (Codex P1): a job stopped by the budget is retried at the next UTC day without using an attempt, and then runs.
+- AC-116: a review whose bound is larger than the whole daily cap records why and is not retried.
+- AC-117 (Codex P1): the cap is hard. A review reserves its bound: per call, the prompt's UTF-8 bytes plus 256 tokens in, `maxTokens` out (a tokenizer never makes more tokens than bytes). So actual spend never exceeds the reservation, even when every call is sent and never answered (those are metered at the bound). A run that breaks off part-way settles at the bound.
+- AC-118 (Postgres, migration `20261214025000_review_budget_hard_cap.sql`): reservations are recorded on their job with an id. Settling is keyed by that id and happens at most once. A run that died after reserving has its reservation counted as spent by the job's next run. anon can't call the helpers.
+
+## Convergence
+Converged 2026-12-14 (Claude).
+- Tests: `src/lib/review/jobs.test.ts` (15) and `src/lib/ledger/review.integration.test.ts` (3). On the local stack the new migration applied as pending, without a reset, and all 31 DB tests passed.
+- Mutation check: each of these fails the matching tests:
+  - reviewing a superseded revision;
+  - ignoring the budget;
+  - leaving reviews missing when the diff is unavailable;
+  - dropping the write guard;
+  - never queueing the review.
+- Not verified here: whether a drain request keeps running after the webhook stops waiting for it on Amplify. That's for T-008c's live run. A scheduled drain call is the backstop.

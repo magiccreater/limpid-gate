@@ -19,13 +19,23 @@ import type { LedgerStore, PrRef } from "../ledger/store";
 import { beforeDeadline, runReconcileJobs, JobDeadlineError, WEBHOOK_BUDGET_MS, WEBHOOK_FINISH_RESERVE_MS, type JobRunner } from "../gate/jobs";
 import { reconcileGate, type GateGitHub } from "../gate/reconcile";
 import { ledgerDecider } from "../gate/ledger-decider";
-import { policyFromTrusted } from "../gate/policy";
+import { policyFromConfig } from "../gate/policy";
+import type { GatePolicy } from "../contracts";
+import type { ReviewConfig } from "../review/jobs";
 import { isTrusted, type TrustedCheck } from "../gate/spike";
 import { verifyWebhookSignature } from "./signature";
 
 /** GitHub access for one installation's repo. */
+
+/** The gate policy the webhook and the jobs route judge by: bound to the configured reviewer models. */
+export function gatePolicyFor(trusted: WebhookDeps["trusted"], reviews?: ReviewConfig): GatePolicy {
+  return policyFromConfig(trusted, reviews?.reviewers.length ?? 0, reviews?.reviewers.map((r) => r.modelId));
+}
+
 export interface RepoGitHub extends GateGitHub {
   openPullsForCommit(sha: string, signal?: AbortSignal): Promise<number[]>;
+  /** The base...head diff, or null when it's too large for GitHub to give or for us to review (T-008b). */
+  compareDiff?(base: string, head: string, signal?: AbortSignal): Promise<string | null>;
 }
 
 export interface WebhookDeps {
@@ -37,17 +47,21 @@ export interface WebhookDeps {
   github(githubInstallationId: number, owner: string, repo: string, signal?: AbortSignal): Promise<RepoGitHub>;
   now?: () => Date;
   log?: (event: Record<string, unknown>) => void;
+  /** Model reviews (T-008b). Absent or with no reviewers: the gate needs no reviews. */
+  reviews?: ReviewConfig;
+  /** Starts the jobs route without waiting for it (reviews run there, outside the webhook's budget). */
+  kickDrain?: (origin: string) => Promise<void>;
 }
 
 const PULL_ACTIONS = ["opened", "synchronize", "reopened", "edited"];
 const CHECK_ACTIONS = ["created", "completed", "rerequested"];
 
 /** Runs each job through its own installation's GitHub client. */
-export function jobRunner(deps: Pick<WebhookDeps, "github" | "trusted" | "ourAppId" | "store">): JobRunner {
+export function jobRunner(deps: Pick<WebhookDeps, "github" | "trusted" | "ourAppId" | "store" | "reviews">): JobRunner {
   return {
     async run(job, ctx) {
       const gh = await deps.github(job.githubInstallationId, job.owner, job.repo, ctx.signal);
-      const decide = ledgerDecider(deps.store, job, policyFromTrusted(deps.trusted));
+      const decide = ledgerDecider(deps.store, job, gatePolicyFor(deps.trusted, deps.reviews));
       const result = await reconcileGate(gh, job.prNumber, decide, deps.ourAppId, undefined, ctx);
       if (!result.converged) throw new Error(`reconcile of PR #${job.prNumber} did not converge after ${result.published} publishes`);
     },
@@ -226,6 +240,14 @@ async function processWebhook(
   } catch (e) {
     // The work is done; the delivery stays "received", so a redelivery just reconciles again.
     log({ delivery, eventName, stage: "finish-ok", error: e instanceof Error ? e.message : String(e) });
+  }
+  // Reviews run in the jobs route, in their own request; start it without waiting for it to finish.
+  if (deps.kickDrain && (deps.reviews?.reviewers.length ?? 0) > 0) {
+    try {
+      await bounded(deps.kickDrain(new URL(request.url).origin), "start the jobs route", hardDeadline);
+    } catch (e) {
+      log({ delivery, eventName, stage: "kick-drain", error: e instanceof Error ? e.message : String(e) });
+    }
   }
   log({ delivery, eventName, action: payload.action, attempts: claim.attempts, ...body });
   return Response.json(body);
