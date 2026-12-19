@@ -10,6 +10,7 @@ import type { RepoGitHub, WebhookDeps } from "../github/webhook-handler";
 import { parseTrustedChecks } from "../gate/spike";
 import { PostgresLedgerStore } from "../ledger/store";
 import { parseReviewerIds, resolveReviewers } from "../review/allowlist";
+import { bedrockClient, bedrockReviewModel, type ConverseClient } from "../review/bedrock";
 import { parsePriceTable } from "../review/cost";
 import type { ReviewConfig } from "../review/jobs";
 
@@ -18,15 +19,21 @@ export const DEFAULT_REVIEW_DAILY_CAP_USD = 1;
 
 /**
  * Review configuration from the environment (T-008b). With LIMPID_REVIEWER_MODELS unset there are no
- * reviewers and the gate behaves as before. The Bedrock model client arrives in T-008c; until then a
- * configured review records an error, so the gate stays closed rather than passing unreviewed.
+ * reviewers and the gate behaves as before. The Bedrock client (T-008c) needs BEDROCK_REGION, which the
+ * app's Bedrock integration sets; without it a configured review records an error, so the gate stays
+ * closed rather than passing unreviewed.
  */
-export function reviewConfig(env: Record<string, string | undefined> = process.env): ReviewConfig {
+export function reviewConfig(
+  env: Record<string, string | undefined> = process.env,
+  makeClient: (region: string) => ConverseClient = bedrockClient,
+): ReviewConfig {
   const prices = parsePriceTable(env.LIMPID_MODEL_PRICES);
   const reviewers = resolveReviewers(parseReviewerIds(env.LIMPID_REVIEWER_MODELS), prices);
   const cap = env.LIMPID_REVIEW_DAILY_CAP_USD === undefined ? DEFAULT_REVIEW_DAILY_CAP_USD : Number(env.LIMPID_REVIEW_DAILY_CAP_USD);
   if (!Number.isFinite(cap) || cap < 0) throw new Error("LIMPID_REVIEW_DAILY_CAP_USD must be a non-negative number");
-  return { reviewers, prices, dailyCapUsd: cap };
+  const region = env.BEDROCK_REGION?.trim();
+  const model = reviewers.length > 0 && region ? bedrockReviewModel(makeClient(region)) : undefined;
+  return { reviewers, prices, dailyCapUsd: cap, model };
 }
 
 /** Start this app's jobs route and stop waiting once the request is on its way. */

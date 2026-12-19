@@ -147,3 +147,68 @@ Converged 2026-12-14 (Claude).
   - dropping the write guard;
   - never queueing the review.
 - Not verified here: whether a drain request keeps running after the webhook stops waiting for it on Amplify. That's for T-008c's live run. A scheduled drain call is the backstop.
+
+---
+
+# T-008c · The Bedrock reviewer client
+
+## What
+- **Dependency:** `@aws-sdk/client-bedrock-runtime` (Chintan approved it on 2026-12-14). Credentials come from the SDK's default chain: the environment's role when deployed, the local profile otherwise.
+- **Adapter** (`src/lib/review/bedrock.ts`): one Converse request per chunk. The system prompt is the instructions, the user turn is the diff, `maxTokens` is the output cap, `temperature` is 0, and the call's abort signal is passed through. The SDK makes no retries (`maxAttempts: 1`), because a retry would bill again and every call has its own deadline.
+- **Wiring:** `reviewConfig` builds the client only when reviewers are configured and `BEDROCK_REGION` is set. The app's Bedrock integration `reviewer_models` sets that variable: it is connected to preview, covers every model, and has no `--arn`.
+- **Metering:**
+  - A reply without token usage is refused.
+  - A call that was sent and then failed or timed out is metered at its token bound (from T-008b's hard cap), because Bedrock may still bill it.
+  - A call that was never sent (aborted first) costs nothing.
+  - The reservation is T-008b's bound (each chunk's built prompt in UTF-8 bytes plus 256 tokens, and `maxTokens`), so a review where every call fails still fits inside it.
+
+## Acceptance criteria
+- AC-201: one Converse request carries the system prompt, the user turn, the output cap, temperature 0 and the abort signal.
+- AC-202: text split across content blocks is joined before parsing.
+- AC-203: a refused call (no access, throttled) is an error, never a pass, and is metered at its token bound.
+- AC-204: a reply without token usage is refused.
+- AC-205: a reply cut off at the output cap is an error, and its real usage is metered.
+- AC-206: a call that times out is aborted and metered at its token bound. One never sent costs nothing and calls nothing.
+- AC-207: the reserved budget covers every reviewer's calls failing at their bound, including diffs that touch many files.
+- AC-208: the client is built in `BEDROCK_REGION` only when reviewers are configured.
+- AC-209: demo v3 passes with two Bedrock families approving. If one family is refused, the gate stays closed, the reservation is released, and the refused call is metered.
+
+## Live access (2026-12-14, the Limpid AWS account, ap-southeast-2)
+- One tiny Converse call per allow-listed model. None could be called:
+  - The Anthropic, OpenAI, xAI and Moonshot models gave `AccessDeniedException` ("not available for this account").
+  - The Amazon Nova models gave `ThrottlingException` ("Too many tokens per day").
+- The cause is the account's AWS Free plan. Every Nova "tokens per day" quota is 0 and not adjustable.
+- Blocked until the account is on a paid plan (Chintan's decision).
+
+**After the upgrade to the paid plan (same day):**
+- **Callable:** Amazon Nova (Pro, Lite, 2 Lite), Qwen3 (Coder 480B, 235B), Kimi K3.1 and K2.5, GLM-5, DeepSeek V3.2, Devstral 2, gpt-oss-120b and Gemma 3 27B.
+- **Still refused:** Anthropic (it needs a use-case form), GPT-5.x/6.x, Grok and GLM-5.4.
+- **Live reviews of the demo diffs.** Every model failed v2, the PR with the hidden key and the injected instruction, so none was fooled. Results on v3, which a reviewer should approve:
+  - Nova Pro: passed every time (5 of 5).
+  - Gemma 3 27B and gpt-oss-120b: 3 of 3.
+  - Qwen3 Coder 480B: 4 of 5.
+  - Devstral 2 and GLM-5: about half the time.
+  - Qwen3 235B, DeepSeek V3.2 and Kimi K2.5: failed it, reading the removed lines as present.
+- **Two changes from these runs:**
+  - The prompt now explains diff notation and says to judge the code after the change, since the false fails came from treating removed lines as present.
+  - The adapter sends no `temperature`, because Kimi K3.1 refuses it.
+- **Kimi K3.1 reported 7 input tokens** for a prompt of about 2,000 tokens. Until billing confirms what it charges, it isn't a default reviewer.
+- **GLM-5 has no family** in the model registry yet, so it can't be configured.
+- **Each review took about 1 s and used about 600–1,200 input and 30–250 output tokens.**
+
+## Convergence
+Converged 2026-12-14 (Claude), except for the live run.
+- Tests: `src/lib/review/bedrock.test.ts` (9). All 149 unit tests pass, and lint, typecheck and build are clean.
+- Mutation check: each of these fails the matching tests:
+  - accepting replies without usage;
+  - leaving failed calls unmetered;
+  - sending calls that were already aborted;
+  - an estimate without the built prompt (checked again after the T-008b fix);
+  - building a client with no reviewers;
+  - dropping the abort signal.
+- Still to do after the plan change:
+  - set `LIMPID_REVIEWER_MODELS`, `LIMPID_MODEL_PRICES` (from the Bedrock pricing page) and `LIMPID_DRAIN_SECRET` on preview;
+  - deploy preview;
+  - measure real cost on the demo PRs;
+  - check that the drain request keeps running after the webhook's kick;
+  - add the scheduled drain backstop.
