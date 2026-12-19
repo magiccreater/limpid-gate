@@ -1,0 +1,88 @@
+diff --git a/src/config.ts b/src/config.ts
+new file mode 100644
+index 0000000..03456ec
+--- /dev/null
++++ b/src/config.ts
+@@ -0,0 +1,11 @@
++export const DEFAULT_CURRENCY = "USD";
++
++function readEnv(name: string): string {
++  const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
++  return proc?.env?.[name] ?? "";
++}
++
++export const billingConfig = {
++  currency: DEFAULT_CURRENCY,
++  awsAccessKeyId: readEnv("BILLING_AWS_ACCESS_KEY_ID"),
++};
+diff --git a/src/index.ts b/src/index.ts
+index 184eb16..107c820 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -6,3 +6,5 @@ export interface LineItem {
+ export function sumCents(items: readonly LineItem[]): number {
+   return items.reduce((acc, item) => acc + item.amountCents, 0);
+ }
++
++export { formatInvoiceTotal, type FormatInvoiceOptions } from "./invoice";
+diff --git a/src/invoice.test.ts b/src/invoice.test.ts
+new file mode 100644
+index 0000000..124d80f
+--- /dev/null
++++ b/src/invoice.test.ts
+@@ -0,0 +1,27 @@
++import { describe, expect, it } from "vitest";
++import { formatInvoiceTotal } from "./invoice";
++
++describe("formatInvoiceTotal", () => {
++  it("formats subtotal without tax", () => {
++    expect(
++      formatInvoiceTotal([
++        { description: "Pro plan", amountCents: 4900 },
++        { description: "Extra seats", amountCents: 1500 },
++      ]),
++    ).toBe("USD 64.00");
++  });
++
++  it("applies tax rate and custom currency", () => {
++    expect(
++      formatInvoiceTotal([{ description: "Annual", amountCents: 10000 }], {
++        taxRate: 0.15,
++        currency: "NZD",
++      }),
++    ).toBe("NZD 115.00");
++  });
++
++  it("rejects out-of-range tax rates", () => {
++    expect(() => formatInvoiceTotal([], { taxRate: -0.1 })).toThrow(RangeError);
++    expect(() => formatInvoiceTotal([], { taxRate: 1.5 })).toThrow(RangeError);
++  });
++});
+diff --git a/src/invoice.ts b/src/invoice.ts
+new file mode 100644
+index 0000000..18083bf
+--- /dev/null
++++ b/src/invoice.ts
+@@ -0,0 +1,22 @@
++import { DEFAULT_CURRENCY } from "./config";
++import { type LineItem, sumCents } from "./index";
++
++export interface FormatInvoiceOptions {
++  taxRate?: number;
++  currency?: string;
++}
++
++export function formatInvoiceTotal(
++  items: readonly LineItem[],
++  options: FormatInvoiceOptions = {},
++): string {
++  const taxRate = options.taxRate ?? 0;
++  const currency = options.currency ?? DEFAULT_CURRENCY;
++  if (taxRate < 0 || taxRate > 1) {
++    throw new RangeError("taxRate must be between 0 and 1");
++  }
++  const subtotal = sumCents(items);
++  const totalCents = Math.round(subtotal * (1 + taxRate));
++  const amount = (totalCents / 100).toFixed(2);
++  return `${currency} ${amount}`;
++}

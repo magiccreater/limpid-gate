@@ -1,0 +1,259 @@
+/**
+ * Run review jobs (T-008b): "scan and review revision R", inside the app, in
+ * a request of its own (Gen 3 caps a request at 60 s; the webhook only queues
+ * the job and starts the jobs route).
+ *
+ * For each leased job: skip it if R is no longer the PR's current revision;
+ * otherwise fetch R's exact base...head diff, record the scan evidence,
+ * reserve the review's cost bound under the day's cap (a hard cap: the bound
+ * covers every call failing at its worst), run every reviewer within the job's
+ * deadline, settle the actual cost, and queue a reconcile so the gate
+ * re-evaluates and publishes. Every way this can go wrong records a failure
+ * or an error, never a pass: no diff, no model, no budget, a timeout. A job
+ * stopped by the budget waits for the next UTC day without using an attempt.
+ */
+import { backoffMs, beforeDeadline, JobDeadlineError, MAX_ATTEMPTS, PUBLISH_MARGIN_MS } from "../gate/jobs";
+import { trustedAuthor } from "../gate/authorship";
+import type { GateGitHub } from "../gate/reconcile";
+import { modelFamilyOf } from "../models/registry";
+import type { LedgerStore, ReviewJob } from "../ledger/store";
+import { planChunks, DEFAULT_REVIEW_LIMITS, type ReviewLimits } from "./chunk";
+import { callTokenBound, costUsd, priceOf, type PriceTable } from "./cost";
+import { buildReviewPrompt } from "./prompt";
+import { MAX_OUTPUT_TOKENS } from "./reviewer";
+import { runModelReviews } from "./run";
+import { recordScanEvidence, SCANNER_SOURCE } from "./scan-evidence";
+import type { ReviewModel, Reviewer } from "./types";
+
+/** How long a runner holds a review job. */
+export const REVIEW_LEASE_MS = 120_000;
+/** A drain request's review time: inside the 60 s request cap, with room to answer. */
+export const REVIEW_BUDGET_MS = 45_000;
+
+export interface ReviewConfig {
+  /** Enabled by the deployed configuration. Offline fixtures may omit it. */
+  requireTrustedAuthor?: true;
+  reviewers: Reviewer[];
+  /** The Bedrock model client (T-008c). Absent: reviews record an error, so the gate stays closed. */
+  model?: ReviewModel;
+  prices: PriceTable;
+  /** Most an installation may spend on model reviews per UTC day. */
+  dailyCapUsd: number;
+  limits?: ReviewLimits;
+}
+
+export interface ReviewRunnerDeps {
+  store: LedgerStore;
+  github(githubInstallationId: number, owner: string, repo: string, signal?: AbortSignal): Promise<Partial<Pick<GateGitHub, "getPull">> & { compareDiff?(base: string, head: string, signal?: AbortSignal): Promise<string | null> }>;
+  reviews: ReviewConfig;
+}
+
+export interface ReviewRunResult {
+  reviewed: number[];
+  skipped: number[];
+  retried: number[];
+  dead: number[];
+  /** Leased jobs whose outcome couldn't be recorded (lease lost) or that weren't reached in budget. */
+  lost: number[];
+  /** Jobs stopped by the daily budget: they run again at the next UTC day, without using an attempt. */
+  deferred: number[];
+}
+
+type ReviewOutcomeKind = "reviewed" | "skipped" | { deferUntil: Date };
+
+/**
+ * Reserve each reviewer’s full input allowance and capped output per chunk.
+ * costUsd rounds per reviewer, matching the ledger and fallback charges.
+ */
+export function estimateReviewCost(diff: string, reviewers: Reviewer[], prices: PriceTable, limits: ReviewLimits = DEFAULT_REVIEW_LIMITS, model?: ReviewModel): number {
+  const plan = planChunks(diff, limits);
+  if (plan.kind !== "ok") return 0; // too large: no model is called
+  const usage = plan.chunks
+    .map((chunk) => {
+      const prompt = buildReviewPrompt(chunk, plan.chunks.length); // the nonce's length is fixed, so its bytes are too
+      return callTokenBound(prompt.system, prompt.user, MAX_OUTPUT_TOKENS);
+    })
+    .reduce((u, c) => ({ inputTokens: u.inputTokens + c.inputTokens, outputTokens: u.outputTokens + c.outputTokens }), { inputTokens: 0, outputTokens: 0 });
+  const estimate = reviewers.reduce((sum, r) => {
+    const ceiling = model?.inputCeiling?.(r.modelId);
+    const inputTokens = ceiling === undefined ? usage.inputTokens : ceiling * plan.chunks.length;
+    return sum + costUsd({ inputTokens, outputTokens: usage.outputTokens }, priceOf(prices, r.modelId));
+  }, 0);
+  return Number(estimate.toFixed(6));
+}
+
+const utcDay = (d: Date) => d.toISOString().slice(0, 10);
+
+/** The start of the next UTC day, when a budget-stopped job runs again. */
+export const nextUtcDay = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1));
+
+/** Record every configured reviewer's attempt as one outcome with a reason (no model was called). */
+async function recordReviewersWithout(store: LedgerStore, job: ReviewJob, reviewers: Reviewer[], status: "fail" | "error", title: string, detail: string, guard: () => void) {
+  for (const reviewer of reviewers) {
+    guard();
+    const { evidenceId } = await store.startAttempt(job.revisionId, "model_review", reviewer.family, reviewer.modelId);
+    guard();
+    await store.finishAttempt(evidenceId, {
+      status,
+      blockingCount: 1,
+      findings: [{ severity: "high", file: null, line: null, title, detail, blocking: true }],
+    });
+  }
+}
+
+async function reviewRevision(deps: ReviewRunnerDeps, job: ReviewJob, deadline: number, now: () => Date, signal: AbortSignal, guard: () => void): Promise<ReviewOutcomeKind> {
+  const { store, reviews } = deps;
+  guard();
+  const snapshot = await store.snapshot(job.revisionId);
+  if (!snapshot.current) return "skipped"; // the PR moved on; its new revision has its own job
+
+  const gh = await deps.github(job.githubInstallationId, job.owner, job.repo, signal);
+  if (!gh.compareDiff) throw new Error("this GitHub client can't fetch a diff");
+  const diff = await gh.compareDiff(job.baseSha, job.headSha, signal);
+
+  if (diff === null) {
+    // GitHub can't give us the diff (too large): nothing can vouch for it, so the scan and every review fail.
+    const reason = "GitHub could not provide this diff (too large to generate). Split the pull request or get a human review.";
+    for (const kind of ["secret_scan", "pattern_scan"] as const) {
+      guard();
+      const { evidenceId } = await store.startAttempt(job.revisionId, kind, SCANNER_SOURCE);
+      guard();
+      await store.finishAttempt(evidenceId, { status: "fail", blockingCount: 1, findings: [{ title: "Diff unavailable", detail: reason, blocking: true }] });
+    }
+    await recordReviewersWithout(store, job, reviews.reviewers, "fail", "Too large to review", reason, guard);
+    return "reviewed";
+  }
+
+  await recordScanEvidence(store, job.revisionId, diff, guard);
+  if (reviews.reviewers.length === 0) return "reviewed";
+
+  let reviewers = reviews.reviewers;
+  if (reviews.requireTrustedAuthor) {
+    // The leased job carries a mutable repo name, so re-read GitHub's numeric
+    // repo ID and both SHAs before sending code to any paid reviewer.
+    guard();
+    if (!gh.getPull) throw new Error("cannot verify review authorship without a pull snapshot");
+    const pull = await gh.getPull(job.prNumber, signal);
+    if (pull.state !== "open" || pull.number !== job.prNumber || pull.baseSha !== job.baseSha || pull.headSha !== job.headSha) return "reviewed";
+    const family = trustedAuthor(pull);
+    if (!family) return "reviewed";
+    reviewers = reviewers.filter(r => r.family !== family && modelFamilyOf(r.modelId) === r.family);
+    if (new Set(reviewers.map(r => r.family)).size < 2) return "reviewed";
+  }
+
+  if (!reviews.model) {
+    await recordReviewersWithout(store, job, reviewers, "error", "Reviewer not connected", "No Bedrock model client is configured for reviews.", guard);
+    return "reviewed";
+  }
+
+  const limits = reviews.limits ?? DEFAULT_REVIEW_LIMITS;
+  const estimate = estimateReviewCost(diff, reviewers, reviews.prices, limits, reviews.model);
+  const day = utcDay(now());
+  guard();
+  if (estimate > reviews.dailyCapUsd) {
+    // No day's budget could ever cover it, so waiting would loop forever.
+    await recordReviewersWithout(
+      store,
+      job,
+      reviewers,
+      "error",
+      "Review exceeds the daily budget",
+      `This review needs up to $${estimate.toFixed(4)}, more than the whole daily review budget of $${reviews.dailyCapUsd.toFixed(2)}. Split the pull request or get a human review.`,
+      guard,
+    );
+    return "reviewed";
+  }
+  const reservation = await store.reserveJobBudget(job, day, estimate, reviews.dailyCapUsd);
+  if (!reservation) {
+    await recordReviewersWithout(
+      store,
+      job,
+      reviewers,
+      "error",
+      "Daily review budget reached",
+      `This installation's model review budget for ${day} (UTC) is $${reviews.dailyCapUsd.toFixed(2)}; this review needs up to $${estimate.toFixed(4)}. It runs again after 00:00 UTC, or a human can review it.`,
+      guard,
+    );
+    return { deferUntil: nextUtcDay(now()) };
+  }
+
+  const charges = new Map<string, number>();
+  let overage = false;
+  try {
+    await runModelReviews({
+      onCharge(reviewer, cost, exceeded) {
+        charges.set(reviewer.modelId, cost);
+        overage ||= exceeded;
+      },
+      ledger: store,
+      revisionId: job.revisionId,
+      diff,
+      reviewers,
+      model: reviews.model,
+      prices: reviews.prices,
+      deadline,
+      now,
+      limits,
+      signal,
+      guard,
+    });
+  } finally {
+    // Preserve every known charge. Reserve the worst case only for missing measurements.
+    const spent = reviewers.reduce((sum, r) =>
+      sum + (charges.get(r.modelId) ?? estimateReviewCost(diff, [r], reviews.prices, limits, reviews.model)), 0);
+    // If this settle never runs (the process died), the job's next run counts the reservation as spent.
+    await store.settleJobSpend(job.id, reservation, Number(spent.toFixed(6)), overage);
+  }
+  return "reviewed";
+}
+
+export async function runReviewJobs(deps: ReviewRunnerDeps, options: { now?: () => Date; limit?: number; budgetMs?: number } = {}): Promise<ReviewRunResult> {
+  const now = options.now ?? (() => new Date());
+  const start = now();
+  const runDeadline = start.getTime() + (options.budgetMs ?? REVIEW_BUDGET_MS);
+  const jobs = await deps.store.takeReviewJobs(start, new Date(start.getTime() + REVIEW_LEASE_MS), options.limit ?? 1);
+  const result: ReviewRunResult = { reviewed: [], skipped: [], retried: [], dead: [], lost: [], deferred: [] };
+
+  for (const job of jobs) {
+    const deadline = Math.min(runDeadline, job.leaseUntil.getTime() - PUBLISH_MARGIN_MS);
+    const remaining = deadline - now().getTime();
+    if (remaining <= 0) {
+      result.lost.push(job.id); // not reached: its lease expires and the next run takes it
+      continue;
+    }
+    const controller = new AbortController();
+    const guard = () => {
+      if (controller.signal.aborted || now().getTime() >= deadline) throw new JobDeadlineError(`review job ${job.id}: past its deadline, so it may not write`);
+    };
+    const timer = setTimeout(() => controller.abort(new JobDeadlineError(`review job ${job.id} did not finish within ${remaining} ms`)), remaining);
+    let attempts = job.attempts + 1;
+    let outcome: "done" | { retryAt: Date; error: string } | { dead: string };
+    let kind: ReviewOutcomeKind = "reviewed";
+    try {
+      kind = await beforeDeadline(reviewRevision(deps, job, deadline, now, controller.signal, guard), deadline, `review job ${job.id}`, now);
+      if (typeof kind === "object") {
+        // Stopped by the budget, not a failure: wait for the next day's budget and keep the attempt.
+        attempts = job.attempts;
+        outcome = { retryAt: kind.deferUntil, error: "daily review budget reached" };
+      } else {
+        outcome = "done";
+      }
+      if (kind !== "skipped") {
+        // The gate re-evaluates the revision with its new evidence and publishes.
+        await deps.store.enqueueReconcile({ githubInstallationId: job.githubInstallationId, owner: job.owner, repo: job.repo, prNumber: job.prNumber });
+      }
+    } catch (e) {
+      const error = e instanceof Error ? e.message : String(e);
+      outcome = attempts >= MAX_ATTEMPTS ? { dead: error } : { retryAt: new Date(now().getTime() + backoffMs(attempts)), error };
+    } finally {
+      clearTimeout(timer);
+      controller.abort(new JobDeadlineError(`review job ${job.id}: run finished`));
+    }
+    const recorded = await deps.store.finishReviewJob(job, attempts, outcome);
+    if (recorded === "lost") result.lost.push(job.id);
+    else if (recorded === "dead") result.dead.push(job.id);
+    else if (recorded === "retry") (typeof kind === "object" ? result.deferred : result.retried).push(job.id);
+    else (kind === "skipped" ? result.skipped : result.reviewed).push(job.id);
+  }
+  return result;
+}

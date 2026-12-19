@@ -52,6 +52,36 @@ async function github<T>(path: string, token: string, init: RequestInit = {}): P
   return (await response.json()) as T;
 }
 
+/** Largest diff we accept from GitHub; a bigger one is too large to review, whatever the policy cap says. */
+export const MAX_DIFF_BYTES = 2_000_000;
+
+/**
+ * The diff between two commits as GitHub's three-dot compare shows it: the
+ * changes on `head` since it left `base` (what the pull request shows).
+ * Returns null when GitHub can't produce it or it's over MAX_DIFF_BYTES.
+ */
+export async function compareDiff(token: string, owner: string, repo: string, base: string, head: string, signal?: AbortSignal): Promise<string | null> {
+  const path = `/repos/${owner}/${repo}/compare/${base}...${head}`;
+  const timeout = AbortSignal.timeout(GITHUB_CALL_TIMEOUT_MS);
+  const response = await fetch(`${GITHUB_API}${path}`, {
+    headers: {
+      accept: "application/vnd.github.diff",
+      authorization: `Bearer ${token}`,
+      "x-github-api-version": "2022-11-28",
+      "user-agent": "limpid-gate",
+    },
+    cache: "no-store",
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  });
+  // GitHub answers 406 or 422 when a diff is too large or too slow to generate.
+  if (response.status === 406 || response.status === 422) return null;
+  if (!response.ok) throw new Error(await githubError("GET", path, response));
+  const length = Number(response.headers.get("content-length") ?? "0");
+  if (length > MAX_DIFF_BYTES) return null;
+  const text = await response.text();
+  return text.length > MAX_DIFF_BYTES ? null : text;
+}
+
 export interface GitHubAppConfig {
   appId: string;
   privateKeyPem: string;
