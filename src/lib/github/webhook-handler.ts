@@ -18,6 +18,8 @@
 import type { LedgerStore, PrRef } from "../ledger/store";
 import { beforeDeadline, runReconcileJobs, JobDeadlineError, WEBHOOK_BUDGET_MS, WEBHOOK_FINISH_RESERVE_MS, type JobRunner } from "../gate/jobs";
 import { reconcileGate, type GateGitHub } from "../gate/reconcile";
+import { ledgerDecider } from "../gate/ledger-decider";
+import { policyFromTrusted } from "../gate/policy";
 import { isTrusted, type TrustedCheck } from "../gate/spike";
 import { verifyWebhookSignature } from "./signature";
 
@@ -41,11 +43,12 @@ const PULL_ACTIONS = ["opened", "synchronize", "reopened", "edited"];
 const CHECK_ACTIONS = ["created", "completed", "rerequested"];
 
 /** Runs each job through its own installation's GitHub client. */
-export function jobRunner(deps: Pick<WebhookDeps, "github" | "trusted" | "ourAppId">): JobRunner {
+export function jobRunner(deps: Pick<WebhookDeps, "github" | "trusted" | "ourAppId" | "store">): JobRunner {
   return {
     async run(job, ctx) {
       const gh = await deps.github(job.githubInstallationId, job.owner, job.repo, ctx.signal);
-      const result = await reconcileGate(gh, job.prNumber, deps.trusted, deps.ourAppId, undefined, ctx);
+      const decide = ledgerDecider(deps.store, job, policyFromTrusted(deps.trusted));
+      const result = await reconcileGate(gh, job.prNumber, decide, deps.ourAppId, undefined, ctx);
       if (!result.converged) throw new Error(`reconcile of PR #${job.prNumber} did not converge after ${result.published} publishes`);
     },
   };

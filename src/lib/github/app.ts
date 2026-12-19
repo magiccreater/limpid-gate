@@ -111,7 +111,7 @@ export interface ApiPull {
   number: number;
   state: "open" | "closed";
   head: { sha: string; repo: { id: number; full_name: string } | null };
-  base: { repo: { id: number; full_name: string } };
+  base: { sha: string; repo: { id: number; full_name: string } };
 }
 
 /** The PR as GitHub reports it now (not as a webhook snapshot). */
@@ -131,6 +131,7 @@ export interface ApiCheckRun {
   head_sha: string;
   status: string;
   conclusion: string | null;
+  started_at?: string | null;
   app: { id: number } | null;
 }
 

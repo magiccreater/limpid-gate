@@ -1,0 +1,51 @@
+/**
+ * The effective gate policy and its version (T-007).
+ *
+ * A revision is (PR, head SHA, base SHA, policy version), so changing the
+ * policy in any way starts a new revision and makes the old evidence stale
+ * (adversarial test 10). The version is the sha256 of the policy's canonical
+ * JSON: key order and check order don't change it, any real change does.
+ *
+ * Until `.limpid.yml` loading lands (T-013), the policy comes from
+ * configuration: LIMPID_TRUSTED_CHECKS lists the required CI checks, and the
+ * scan, model-review and sign-off rules stay off until T-008, T-009 and T-011
+ * produce that evidence (sign-off on with no way to sign would block every PR).
+ */
+import { createHash } from "node:crypto";
+import type { GatePolicy } from "../contracts";
+import { parseTrustedChecks } from "./spike";
+
+export function defaultPolicy(env: Record<string, string | undefined> = process.env): GatePolicy {
+  return {
+    requiredCiChecks: parseTrustedChecks(env.LIMPID_TRUSTED_CHECKS),
+    secretScan: "off",
+    patternScan: "off",
+    minModelFamilies: 0,
+    humanSignoff: false,
+  };
+}
+
+/** Stable JSON: fixed key order, checks sorted and de-duplicated. */
+export function canonicalPolicyJson(policy: GatePolicy): string {
+  const checks = [...new Map(policy.requiredCiChecks.map((c) => [`${c.appId}:${c.name}`, { appId: c.appId, name: c.name }])).values()].sort(
+    (a, b) => a.appId - b.appId || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
+  );
+  return JSON.stringify({
+    v: 1,
+    requiredCiChecks: checks,
+    secretScan: policy.secretScan,
+    patternScan: policy.patternScan,
+    minModelFamilies: policy.minModelFamilies,
+    humanSignoff: policy.humanSignoff,
+  });
+}
+
+/** `sha256:<64 hex>`, the format `repos.policy_version` and `revisions.policy_version` require. */
+export function policyVersion(policy: GatePolicy): string {
+  return `sha256:${createHash("sha256").update(canonicalPolicyJson(policy)).digest("hex")}`;
+}
+
+/** The default policy with these trusted checks required (the webhook's configuration). */
+export function policyFromTrusted(trusted: GatePolicy["requiredCiChecks"]): GatePolicy {
+  return { ...defaultPolicy({}), requiredCiChecks: trusted };
+}

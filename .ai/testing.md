@@ -26,4 +26,6 @@
 Covered so far by the stateless spike (`src/lib/gate/*.test.ts`): 2, 3 and 5 against GitHub's check runs only. Each must be re-proved against the ledger.
 Covered by the ledger schema (`src/lib/ledger/ledger.integration.test.ts`, local stack, `LIMPID_DB_TESTS=1`): 1 (forged browser writes denied) and the database side of 11 (a delivery id is recorded once).
 
+Covered by the gate ledger (T-007): 2, 3, 4, 5 and 10. The pure rules are in `src/lib/gate/evaluate.test.ts` and reconcile over the ledger in `src/lib/gate/ledger-decider.test.ts`. Postgres attempt numbering, late CI runs and decisions are in `src/lib/ledger/gate.integration.test.ts`.
+
 Run the database tests: start the stack with `aws amplifygen3 local run`, then `LIMPID_DB_TESTS=1 LIMPID_BACKEND_URL=http://localhost:3001 npx vitest run src/lib/ledger` (the URL is `local.endpoint` in `amplify.local.json`).

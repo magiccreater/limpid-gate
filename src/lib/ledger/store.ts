@@ -11,6 +11,8 @@
  */
 import { randomUUID } from "node:crypto";
 import type { createClient } from "@aws-amplifygen3/backend-client-js";
+import type { Evidence, EvidenceKind, EvidenceStatus, GateResult } from "../contracts";
+import { modelFamilyOf } from "../models/registry";
 
 export type DeliveryClaim =
   | { kind: "new"; attempts: 1 }
@@ -42,7 +44,74 @@ export type JobOutcome = "done" | { retryAt: Date; error: string } | { dead: str
  */
 export type FinishResult = "done" | "rerun" | "retry" | "dead" | "lost";
 
-export interface LedgerStore {
+/** Identifies a revision: (PR, head SHA, base SHA, policy version) plus what's needed to create its parents. */
+export interface RevisionInput {
+  githubInstallationId: number;
+  /** The installation's account (the repo owner). */
+  accountLogin: string;
+  githubRepoId: number;
+  /** "owner/repo" */
+  fullName: string;
+  prNumber: number;
+  headSha: string;
+  baseSha: string;
+  policyVersion: string;
+}
+
+export interface CiRunInput {
+  /** The check's name (the evidence source). */
+  source: string;
+  producerAppId: number;
+  /** GitHub's check-run id: a re-run always has a higher one. */
+  checkRunId: number;
+  status: EvidenceStatus;
+}
+
+export interface AttemptResult {
+  status: "pass" | "fail" | "error";
+  blockingCount: number;
+  findings?: unknown[];
+  costUsd?: number;
+}
+
+/** One consistent read of a revision: everything an evaluation needs. */
+export interface RevisionSnapshot {
+  /** The PR's ledger version; any evidence or sign-off change bumps it. */
+  version: number;
+  /** Whether this revision is the PR's current one. */
+  current: boolean;
+  signedOff: boolean;
+  evidence: Evidence[];
+}
+
+/** stale: the ledger changed since the snapshot, or the revision isn't current. Nothing is appended. */
+export type DecisionWrite = "appended" | "unchanged" | "stale";
+
+/** The ledger side of the gate (T-007): revisions, server-numbered attempts, decisions. */
+export interface GateLedger {
+  /**
+   * Upserts the installation, repo and PR, makes the revision the PR's current one (creating it if new)
+   * and returns it. `eligibleSince` is null when it's the PR's first revision for this head (every CI run
+   * on the head can count); otherwise only runs started at or after that time can count, because the
+   * base or the policy changed under the same head.
+   */
+  syncRevision(input: RevisionInput): Promise<{ revisionId: number; prId: number; eligibleSince: Date | null }>;
+  /**
+   * One evidence attempt per check run of the check (producer, name). A new run gets the next attempt number;
+   * one older than a run already recorded for that check is stored with counts = false. A known run's status only moves forward.
+   */
+  recordCiRun(revisionId: number, run: CiRunInput): Promise<{ evidenceId: number; attemptNum: number; counts: boolean }>;
+  /** Starts the next attempt of a scan or model review, as running. */
+  startAttempt(revisionId: number, kind: Exclude<EvidenceKind, "ci_check">, source: string, modelId?: string | null): Promise<{ evidenceId: number; attemptNum: number }>;
+  /** Records an attempt's result; "final" if it already had one (nothing changes). */
+  finishAttempt(evidenceId: number, result: AttemptResult): Promise<"recorded" | "final">;
+  /** Evidence, sign-off and version in one read. Model families come from the server-side registry, never from the row. */
+  snapshot(revisionId: number): Promise<RevisionSnapshot>;
+  /** Appends the decision evaluated from the snapshot at `version`, unless it's stale or unchanged. */
+  recordDecision(revisionId: number, version: number, result: GateResult): Promise<DecisionWrite>;
+}
+
+export interface LedgerStore extends GateLedger {
   claimDelivery(deliveryId: string, event: string): Promise<DeliveryClaim>;
   /** Never downgrades a processed delivery to failed. */
   finishDelivery(deliveryId: string, result: { ok: true } | { ok: false; error: string }): Promise<void>;
@@ -84,10 +153,151 @@ interface MemJob extends PrRef {
   lastError: string | null;
 }
 
+interface MemEvidence {
+  id: number;
+  revisionId: number;
+  kind: EvidenceKind;
+  source: string;
+  producerAppId: number | null;
+  modelId: string | null;
+  attemptNum: number;
+  status: EvidenceStatus;
+  blockingCount: number;
+  externalId: string | null;
+  counts: boolean;
+}
+
+const FINAL: EvidenceStatus[] = ["pass", "fail", "error"];
+
+/** The registry decides a model review's family; a row's own claim is never trusted. */
+function toEvidence(e: { kind: EvidenceKind; source: string; producerAppId: number | null; modelId: string | null; attemptNum: number; status: EvidenceStatus; blockingCount: number; counts: boolean }): Evidence {
+  return {
+    kind: e.kind,
+    source: e.source,
+    producerAppId: e.kind === "ci_check" ? e.producerAppId : null,
+    attemptNum: e.attemptNum,
+    status: e.status,
+    blockingCount: e.blockingCount,
+    modelFamily: e.kind === "model_review" && e.modelId ? modelFamilyOf(e.modelId) : null,
+    counts: e.counts,
+  };
+}
+
 export class MemoryLedgerStore implements LedgerStore {
   deliveries = new Map<string, MemDelivery>();
   jobs: MemJob[] = [];
+  prs = new Map<string, { id: number; version: number; currentRevision: number | null }>();
+  revisions: (RevisionInput & { id: number; prId: number; createdAt: Date })[] = [];
+  evidence: MemEvidence[] = [];
+  decisions: { revisionId: number; decision: GateResult["decision"]; reasons: string[] }[] = [];
+  signoffs: { revisionId: number; userId: string }[] = [];
+  /** The clock that stamps revisions (the database's now() in Postgres). */
+  clock: () => Date = () => new Date();
   private nextId = 1;
+  private nextRow = 1;
+
+  private prOf(revisionId: number) {
+    const rev = this.revisions.find((r) => r.id === revisionId);
+    if (!rev) throw new Error(`no revision ${revisionId}`);
+    return [...this.prs.values()].find((p) => p.id === rev.prId)!;
+  }
+
+  /** Like the Postgres triggers: any evidence or sign-off change bumps the PR's ledger version. */
+  private bump(revisionId: number) {
+    this.prOf(revisionId).version++;
+  }
+
+  async syncRevision(input: RevisionInput) {
+    const prKey = `${input.githubInstallationId}:${input.githubRepoId}:${input.prNumber}`;
+    if (!this.prs.has(prKey)) this.prs.set(prKey, { id: this.nextRow++, version: 0, currentRevision: null });
+    const pr = this.prs.get(prKey)!;
+    // Reuse the current revision only if it is this tuple; a tuple that was current before gets a new generation,
+    // so its old evidence and sign-offs don't come back.
+    const current = this.revisions.find((r) => r.id === pr.currentRevision);
+    let rev =
+      current && current.headSha === input.headSha && current.baseSha === input.baseSha && current.policyVersion === input.policyVersion ? current : undefined;
+    if (!rev) {
+      rev = { ...input, id: this.nextRow++, prId: pr.id, createdAt: this.clock() };
+      this.revisions.push(rev);
+    }
+    pr.currentRevision = rev.id;
+    const earlier = this.revisions.some((r) => r.prId === pr.id && r.headSha === input.headSha && r.id < rev!.id);
+    return { revisionId: rev.id, prId: pr.id, eligibleSince: earlier ? rev.createdAt : null };
+  }
+
+  async recordCiRun(revisionId: number, run: CiRunInput) {
+    const ofCheck = this.evidence.filter(
+      (e) => e.revisionId === revisionId && e.kind === "ci_check" && e.source === run.source && e.producerAppId === run.producerAppId,
+    );
+    const known = ofCheck.find((e) => e.externalId === String(run.checkRunId));
+    if (known) {
+      if (!FINAL.includes(known.status) && known.status !== run.status && !(known.status === "running" && run.status === "pending")) {
+        known.status = run.status;
+        this.bump(revisionId);
+      }
+      return { evidenceId: known.id, attemptNum: known.attemptNum, counts: known.counts };
+    }
+    const newest = ofCheck.reduce((max, e) => Math.max(max, Number(e.externalId)), -Infinity);
+    const row: MemEvidence = {
+      id: this.nextRow++,
+      revisionId,
+      kind: "ci_check",
+      source: run.source,
+      producerAppId: run.producerAppId,
+      modelId: null,
+      attemptNum: ofCheck.reduce((max, e) => Math.max(max, e.attemptNum), 0) + 1,
+      status: run.status,
+      blockingCount: 0,
+      externalId: String(run.checkRunId),
+      counts: ofCheck.length === 0 || run.checkRunId > newest,
+    };
+    this.evidence.push(row);
+    this.bump(revisionId);
+    return { evidenceId: row.id, attemptNum: row.attemptNum, counts: row.counts };
+  }
+
+  async startAttempt(revisionId: number, kind: Exclude<EvidenceKind, "ci_check">, source: string, modelId: string | null = null) {
+    const last = this.evidence.filter((e) => e.revisionId === revisionId && e.kind === kind && e.source === source).reduce((max, e) => Math.max(max, e.attemptNum), 0);
+    const row: MemEvidence = { id: this.nextRow++, revisionId, kind, source, producerAppId: null, modelId, attemptNum: last + 1, status: "running", blockingCount: 0, externalId: null, counts: true };
+    this.evidence.push(row);
+    this.bump(revisionId);
+    return { evidenceId: row.id, attemptNum: row.attemptNum };
+  }
+
+  async finishAttempt(evidenceId: number, result: AttemptResult) {
+    const e = this.evidence.find((x) => x.id === evidenceId);
+    if (!e) throw new Error(`no evidence ${evidenceId}`);
+    if (FINAL.includes(e.status)) return "final" as const;
+    e.status = result.status;
+    e.blockingCount = result.blockingCount;
+    this.bump(e.revisionId);
+    return "recorded" as const;
+  }
+
+  /** Test helper: a human signs off on a revision. */
+  signOff(revisionId: number, userId: string) {
+    this.signoffs.push({ revisionId, userId });
+    this.bump(revisionId);
+  }
+
+  async snapshot(revisionId: number): Promise<RevisionSnapshot> {
+    const pr = this.prOf(revisionId);
+    return {
+      version: pr.version,
+      current: pr.currentRevision === revisionId,
+      signedOff: this.signoffs.some((x) => x.revisionId === revisionId),
+      evidence: this.evidence.filter((e) => e.revisionId === revisionId).map(toEvidence),
+    };
+  }
+
+  async recordDecision(revisionId: number, version: number, result: GateResult): Promise<DecisionWrite> {
+    const pr = this.prOf(revisionId);
+    if (pr.currentRevision !== revisionId || pr.version !== version) return "stale";
+    const last = this.decisions.filter((d) => d.revisionId === revisionId).at(-1);
+    if (last && last.decision === result.decision && JSON.stringify(last.reasons) === JSON.stringify(result.reasons)) return "unchanged";
+    this.decisions.push({ revisionId, decision: result.decision, reasons: [...result.reasons] });
+    return "appended";
+  }
 
   async claimDelivery(deliveryId: string, event: string): Promise<DeliveryClaim> {
     const d = this.deliveries.get(deliveryId);
@@ -272,5 +482,92 @@ export class PostgresLedgerStore implements LedgerStore {
     const { data, error } = await this.db.from("reconcile_jobs").select("status").eq("id", id).maybeSingle();
     check(error, "read job");
     return ((data as { status?: "pending" | "done" | "dead" } | null)?.status ?? null) as "pending" | "done" | "dead" | null;
+  }
+
+  async syncRevision(input: RevisionInput) {
+    const { data, error } = await this.db.rpc("limpid_sync_revision", {
+      p_installation: input.githubInstallationId,
+      p_account: input.accountLogin,
+      p_github_repo_id: input.githubRepoId,
+      p_full_name: input.fullName,
+      p_pr: input.prNumber,
+      p_head: input.headSha,
+      p_base: input.baseSha,
+      p_policy_version: input.policyVersion,
+    });
+    check(error, "sync revision");
+    const row = (data as { revision_id: number; pr_id: number; eligible_since: string | null }[])[0];
+    if (!row?.revision_id) throw new Error("ledger sync revision returned no row");
+    return { revisionId: Number(row.revision_id), prId: Number(row.pr_id), eligibleSince: row.eligible_since ? new Date(row.eligible_since) : null };
+  }
+
+  async recordCiRun(revisionId: number, run: CiRunInput) {
+    const { data, error } = await this.db.rpc("limpid_record_ci_run", {
+      p_revision: revisionId,
+      p_source: run.source,
+      p_producer: run.producerAppId,
+      p_check_run_id: run.checkRunId,
+      p_status: run.status,
+    });
+    check(error, "record CI run");
+    const row = (data as { evidence_id: number; attempt_num: number; counts: boolean }[])[0];
+    if (!row) throw new Error("ledger record CI run returned no row");
+    return { evidenceId: Number(row.evidence_id), attemptNum: Number(row.attempt_num), counts: Boolean(row.counts) };
+  }
+
+  async startAttempt(revisionId: number, kind: Exclude<EvidenceKind, "ci_check">, source: string, modelId: string | null = null) {
+    const { data, error } = await this.db.rpc("limpid_start_attempt", { p_revision: revisionId, p_kind: kind, p_source: source, p_model_id: modelId });
+    check(error, "start attempt");
+    const row = (data as { evidence_id: number; attempt_num: number }[])[0];
+    if (!row) throw new Error("ledger start attempt returned no row");
+    return { evidenceId: Number(row.evidence_id), attemptNum: Number(row.attempt_num) };
+  }
+
+  async finishAttempt(evidenceId: number, result: AttemptResult) {
+    const { data, error } = await this.db.rpc("limpid_finish_attempt", {
+      p_evidence: evidenceId,
+      p_status: result.status,
+      p_blocking: result.blockingCount,
+      p_findings: result.findings ?? [],
+      p_cost: result.costUsd ?? 0,
+    });
+    check(error, "finish attempt");
+    return data as "recorded" | "final";
+  }
+
+  async snapshot(revisionId: number): Promise<RevisionSnapshot> {
+    // One statement, so the version, sign-off and evidence come from one consistent snapshot.
+    const { data, error } = await this.db.rpc("limpid_revision_snapshot", { p_revision: revisionId });
+    check(error, "read revision snapshot");
+    const snap = data as { version: number; current: boolean; signed_off: boolean; evidence: Record<string, unknown>[] } | null;
+    if (!snap) throw new Error(`ledger has no revision ${revisionId}`);
+    return {
+      version: Number(snap.version),
+      current: Boolean(snap.current),
+      signedOff: Boolean(snap.signed_off),
+      evidence: snap.evidence.map((r) =>
+        toEvidence({
+          kind: r.kind as EvidenceKind,
+          source: r.source as string,
+          producerAppId: r.producer_app_id === null || r.producer_app_id === undefined ? null : Number(r.producer_app_id),
+          modelId: (r.model_id as string | null) ?? null,
+          attemptNum: Number(r.attempt_num),
+          status: r.status as EvidenceStatus,
+          blockingCount: Number(r.blocking_count),
+          counts: Boolean(r.counts),
+        }),
+      ),
+    };
+  }
+
+  async recordDecision(revisionId: number, version: number, result: GateResult): Promise<DecisionWrite> {
+    const { data, error } = await this.db.rpc("limpid_record_decision", {
+      p_revision: revisionId,
+      p_version: version,
+      p_decision: result.decision,
+      p_reasons: result.reasons,
+    });
+    check(error, "record decision");
+    return data as DecisionWrite;
   }
 }

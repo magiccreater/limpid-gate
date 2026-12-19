@@ -32,6 +32,8 @@ function repoGitHub(token: string, owner: string, repo: string): RepoGitHub {
         // Compare ids, not names: names change on rename and differ in case.
         // A deleted fork has no head repo; treat it as a fork (fail-closed).
         isFork: pull.head.repo?.id !== pull.base.repo.id,
+        baseSha: pull.base.sha,
+        baseRepoId: pull.base.repo.id,
       };
     },
     async listCheckRuns(sha, signal) {
@@ -43,6 +45,7 @@ function repoGitHub(token: string, owner: string, repo: string): RepoGitHub {
         status: r.status,
         conclusion: r.conclusion,
         producerAppId: r.app?.id ?? null,
+        startedAt: r.started_at ?? null,
       }));
       return { runs, complete: list.complete, totalCount: list.totalCount };
     },

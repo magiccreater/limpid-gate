@@ -236,7 +236,7 @@ describe.skipIf(!RUN)("T-005 ledger access rules (local stack)", () => {
     const CHECK = /^23514 /;
     const FK = /^23503 /;
     refused((await svc.from("revisions").insert({ installation_id: rev.installation_id, pr_id: rev.pr_id, head_sha: rev.head_sha, base_sha: rev.base_sha, policy_version: rev.policy_version })) as Res, DUP);
-    const ev = { installation_id: J.installation, revision_id: J.revision, kind: "ci_check", source: "verify", status: "pending" };
+    const ev = { installation_id: J.installation, revision_id: J.revision, kind: "ci_check", source: "verify", producer_app_id: 15368, status: "pending" };
     refused((await svc.from("evidence").insert({ ...ev, attempt_num: 1 })) as Res, DUP);
     refused((await svc.from("evidence").insert({ ...ev, attempt_num: 0 })) as Res, CHECK);
     refused((await svc.from("evidence").insert({ ...ev, attempt_num: 7, kind: "vibes" })) as Res, CHECK);
@@ -253,7 +253,7 @@ describe.skipIf(!RUN)("T-005 ledger access rules (local stack)", () => {
     // Every child claiming installation I for a parent of installation J is refused.
     refused((await svc.from("pull_requests").insert({ installation_id: I.installation, repo_id: J.repo, number: 2, current_head_sha: sha() })) as Res, FK);
     refused((await svc.from("revisions").insert({ installation_id: I.installation, pr_id: J.pr, head_sha: sha(), base_sha: sha(), policy_version: policy() })) as Res, FK);
-    refused((await svc.from("evidence").insert({ installation_id: I.installation, revision_id: J.revision, kind: "ci_check", source: "x", attempt_num: 1 })) as Res, FK);
+    refused((await svc.from("evidence").insert({ installation_id: I.installation, revision_id: J.revision, kind: "ci_check", source: "x", producer_app_id: 15368, attempt_num: 1 })) as Res, FK);
     refused((await svc.from("gate_decisions").insert({ installation_id: I.installation, revision_id: J.revision, decision: "pass" })) as Res, FK);
     refused((await svc.from("signoffs").insert({ installation_id: I.installation, revision_id: J.revision, user_id: "x" })) as Res, FK);
   });

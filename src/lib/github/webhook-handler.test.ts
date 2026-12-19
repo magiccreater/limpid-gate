@@ -11,13 +11,14 @@ const SECRET = "test-webhook-secret";
 const OUR_APP = 777;
 const CI = 15368;
 const A = "a".repeat(40);
+const BASE = "b".repeat(40);
 const INSTALL = 42;
 
 /** In-memory GitHub for one repo: one PR, check runs, publishes (optionally failing). */
 class FakeRepo implements RepoGitHub {
   nextId = 1;
   runs: ObservedCheckRun[] = [];
-  pull: PullSnapshot = { number: 1, state: "open", headSha: A, isFork: false };
+  pull: PullSnapshot = { number: 1, state: "open", headSha: A, isFork: false, baseSha: BASE, baseRepoId: 99 };
   published: { sha: string; verdict: SpikeVerdict["kind"] }[] = [];
   failPublishes = 0;
   failGetPull = 0;
@@ -586,6 +587,7 @@ describe("runReconcileJobs (T-006)", () => {
   it("runs another repo's job through that repo's own client", async () => {
     const { store, deps } = setup();
     const repos: Record<string, FakeRepo> = { demo: new FakeRepo(), other: new FakeRepo() };
+    repos.other.pull.baseRepoId = 100; // a different repository has its own GitHub id
     repos.demo.addCi(A, "success");
     repos.other.addCi(A, "failure");
     deps.github = async (_installation, _owner, name) => repos[name];
