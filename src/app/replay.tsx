@@ -93,7 +93,7 @@ export function Replay({ exit }: { exit: () => void }) {
           </fieldset>
         )}
         {needsConfirmation && (
-          <label className={styles.confirm}>
+          <label className={styles.confirm} onClick={(event) => { if (event.detail > 1) event.preventDefault(); }}>
             <input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />I
             reviewed {head} against {base}
           </label>
@@ -142,7 +142,7 @@ export function Replay({ exit }: { exit: () => void }) {
         <div className={styles.row}>
           <Icon name="user" />
           <strong>Human sign-off</strong>
-          <strong data-state={signed ? "pass" : "pending"}>
+          <strong data-state={stale ? "stale" : signed ? "pass" : "pending"}>
             {real ? "Not recorded" : stale ? "Stale" : signed ? "Approved" : "Required"}
           </strong>
         </div>

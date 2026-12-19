@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
   recorded as samples,
-  independentPasses,
+  gateStages,
   base,
   repository,
   total,
@@ -43,26 +43,14 @@ function Badge({ status }: { status: Status }) {
   );
 }
 
-function phase(checks: Check[]): Status {
-  if (checks.some((c) => bad(c.status))) return "fail";
-  if (checks.some((c) => c.status === "running")) return "running";
-  return checks.length && checks.every((c) => c.status === "pass") ? "pass" : "pending";
-}
-
-function Gate({ pull }: { pull: Pull }) {
+function Gate({ pull, requiredFamilies }: { pull: Pull; requiredFamilies?: number }) {
   const rev = pull.revisions[0];
   const active = rev.checks.filter((c) => !c.stale);
   const votes = active.filter((c) => c.kind === "model_review");
-  const failed = votes.filter((c) => bad(c.status)).length;
-  const secret = phase(active.filter((c) => c.kind === "secret_scan"));
+  const failed = votes.filter((c) => bad(c.status) || c.blocks > 0).length;
   const verdict = rev.decision;
-  const reviewStatus = phase(votes);
-  const steps = [
-    ["CI checks", phase(active.filter((c) => c.kind === "ci_check"))],
-    ["Secret scan", secret],
-    ["Model reviews", reviewStatus === "pass" && independentPasses(votes) < 2 ? "pending" : reviewStatus],
-    ["Human sign-off", rev.signed ? "pass" : "pending"],
-  ] as const;
+  const steps = gateStages(rev, requiredFamilies);
+  const secret = steps[1][1];
   const reason = rev.lastDecision
     ? `Last decision: ${labels[rev.lastDecision]} · ${time(rev.evaluated ?? null)}. Evidence has changed or is still running.`
     : secret === "fail"
@@ -214,7 +202,7 @@ function Timeline({ pull, recorded }: { pull: Pull; recorded: boolean }) {
           <h3>GitHub activity</h3>
           <p>
             14 Dec 2026 · UTC ·{" "}
-            <a className="inlineLink" href={github + "/pull/" + pull.number + "/checks"}>
+            <a className="inlineLink" href={github + "/pull/" + pull.number + "/checks"} target="_blank" rel="noreferrer">
               Check runs ↗
             </a>
           </p>
@@ -460,7 +448,7 @@ export function DashboardView({ data }: { data: Dashboard }) {
                   </div>
                   {view === "Pull requests" && (
                     <>
-                      <Gate pull={pull} />
+                      <Gate pull={pull} requiredFamilies={data.requiredFamilies} />
                       <div className="sectionTitle">
                         <h2>Model reviews</h2>
                         <button className="link" onClick={() => navigate("Review costs")}>

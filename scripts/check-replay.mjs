@@ -27,7 +27,7 @@ try {
   for (const width of [320, 768, 1440]) {
     const { page, initial } = await open(width);
     for (const change of ["New commit", "Base branch update"]) {
-      if (change === "head") await button(page, "Simulate a fix").dblclick();
+      if (change === "New commit") await button(page, "Simulate a fix").dblclick();
       else await button(page, "Simulate a fix").press("Enter");
       await page.locator("h1:focus").waitFor();
       await page.keyboard.press("Enter");

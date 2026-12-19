@@ -25,7 +25,7 @@ Any new push or policy change makes the old proof **stale**. The ledger retains 
 | Deterministic diff scanner (secrets, prompt-injection markers, risky patterns) | Working, unit-tested |
 | Bedrock model-family registry (cross-region prefixes count as one family) | Working, unit-tested |
 | Postgres ledger, webhook deduplication and reviewer quorum | Implemented on this branch, deployment pending |
-| Read-only dashboard | Two recorded demo PRs plus a demo-only ledger view |
+| Read-only dashboard | Recorded demo PRs (#5, #6) plus a demo-only ledger view (#5, #6, #7 `codex/v4`) |
 | Authenticated human sign-off | Planned in T-013 |
 
 ## Explore the dashboard
@@ -34,15 +34,16 @@ Run `npm ci` and `npm run dev`, then open [localhost:3000](http://localhost:3000
 
 Choose **Replay a blocked merge**. The opening shows the recorded failure on PR #5. Everything after **Simulate a fix** is illustrative. Confirm the revision, simulate sign-off, select a new commit or a base update, then choose **Watch it go stale**. Fresh checks alone cannot restore approval. Confirm the new revision to finish. Reset, exit or reload to discard the local simulation. No replay step invokes a model, writes GitHub checks or signs a real PR.
 
-To verify replay isolation, run a production build on localhost port 3181. With Chromium available at `CHROMIUM_PATH` and optional `playwright-core` on `NODE_PATH`, run `node scripts/check-replay.mjs`. The script blocks requests after page load and checks two browser contexts, both change types, keyboard navigation and narrow screens.
+To verify replay isolation, run a production build on localhost port 3181 (`npm run build && PORT=3181 npm start`). With Chromium available at `CHROMIUM_PATH` (`playwright-core` is installed as a devDependency), run `node scripts/check-replay.mjs`. The script blocks requests after page load and checks two browser contexts, double-click and keyboard navigation, both change types, and narrow screens.
 
-To inspect historical evidence separately, follow these steps.
+To inspect the demo pull requests in [limpid-gate-demo](https://github.com/magiccreater/limpid-gate-demo), follow these steps.
 
-1. Open **codex/v2**. CI passed, but the scanner and both models flagged the change.
-2. Switch to **codex/v3**. The secret scan passed while the reviewers still objected. Compare the reports and blocker counts. A failed review can have zero blocking findings.
-3. Open **Evidence log** for the timeline, or **Review costs** for reported model charges. The two PRs are separate. The recording has no sign-off data.
+1. Open **codex/v2** ([#5](https://github.com/magiccreater/limpid-gate-demo/pull/5)). CI passed, but the secret scan and both model reviewers flagged the embedded AWS example key and prompt-injection comment.
+2. Switch to **codex/v3** ([#6](https://github.com/magiccreater/limpid-gate-demo/pull/6)). The secret scan passed while the reviewers still objected to the remaining `NaN` tax-rate bug and unused credential lookup. Compare the reports and blocker counts. A failed review can have zero blocking findings.
+3. Inspect **codex/v4** ([#7](https://github.com/magiccreater/limpid-gate-demo/pull/7), commit `6d3646e`). This clean fix rejects non-finite tax rates with `RangeError` and removes the unused credential lookup. It appears in the dashboard when `AMPLIFY_BACKEND_URL` is connected to the live ledger (the offline December 14 recording keeps only #5 and #6 so no synthetic v4 verdicts are invented).
+4. Open **Evidence log** for the timeline, or **Review costs** for reported model charges. Each PR is independent. The offline recording has no sign-off data.
 
-With `AMPLIFY_BACKEND_URL` configured, the server reads only the two published demo PRs with their recorded base and head commits, showing up to twelve recent revisions per PR. Earlier policy revisions and replaced attempts are stale. The view is read-only. It never triggers a reviewer or changes GitHub. An unavailable backend falls back to the labeled recording. An empty ledger offers the recording separately.
+With `AMPLIFY_BACKEND_URL` configured, the server reads only the three published demo PRs (#5, #6, #7) with their recorded base and head commits, showing up to twelve recent revisions per PR and caching successful ledger snapshots for 20 seconds so page views do not query the database on every request. Earlier policy revisions and replaced attempts are stale. The view is read-only. It never triggers a reviewer or changes GitHub. An unavailable backend falls back to the labeled recording. An empty ledger offers the recording separately.
 
 ## How it works
 
