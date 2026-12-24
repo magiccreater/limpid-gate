@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { independentPasses, dashboard, project, recorded, total, type Repo } from "./data";
+import { cachedDashboard, gateStages, independentPasses, dashboard, project, recorded, total, type Repo } from "./data";
 
 const check = {
   id: 5,
@@ -29,7 +29,7 @@ const repo: Repo = { github_repo_id: 1489968744, full_name: "magiccreater/limpid
 it("AC-111 discards unrelated repositories, PRs and unreviewed heads and never returns raw strings", () => {
   expect(project([{ ...repo, github_repo_id: 1 }])).toEqual([]);
   expect(project([{ ...repo, full_name: "other/private" }])).toEqual([]);
-  expect(project([{ ...repo, pull_requests: [{ ...pull, number: 7 }] }])).toEqual([]);
+  expect(project([{ ...repo, pull_requests: [{ ...pull, number: 99 }] }])).toEqual([]);
   expect(
     project([{ ...repo, pull_requests: [{ ...pull, revisions: [{ ...rev, head_sha: "a".repeat(40) }] }] }]),
   ).toEqual([]);
@@ -93,4 +93,81 @@ it("AC-114 only counts two eligible current families with no blocking findings",
     independentPasses([pass, pass, { ...pass, family: "openai" }, { ...other, blocks: 1 }, { ...other, stale: true }]),
   ).toBe(1);
   expect(independentPasses([pass, other])).toBe(2);
+});
+
+it("T-024 projects demo PR #7 (codex/v4) only for its reviewed head commit", () => {
+  const v4Rev = { ...rev, id: 10, head_sha: "6d3646e373431fa9f97ab1643530245ee70935fa" };
+  const v4Pull = { number: 7, current_revision_id: 10, revisions: [v4Rev] };
+  const [projected] = project([{ ...repo, pull_requests: [v4Pull] }]);
+  expect(projected).toMatchObject({ number: 7, branch: "codex/v4", head: v4Rev.head_sha });
+  expect(
+    project([{ ...repo, pull_requests: [{ ...v4Pull, revisions: [{ ...v4Rev, head_sha: "b".repeat(40) }] }] }]),
+  ).toEqual([]);
+});
+
+it("caches successful ledger reads for the TTL, deduplicates concurrent misses, and does not pin failures", async () => {
+  let clock = 1_000;
+  let calls = 0;
+  const read = cachedDashboard(
+    async () => {
+      calls++;
+      if (calls === 2) throw new Error("transient outage");
+      return [repo];
+    },
+    20_000,
+    () => clock,
+  );
+  const [first, concurrent] = await Promise.all([read(), read()]);
+  expect(first.source).toBe("ledger");
+  expect(concurrent).toEqual(first);
+  expect(calls).toBe(1);
+
+  clock += 19_999;
+  expect((await read()).source).toBe("ledger");
+  expect(calls).toBe(1);
+
+  clock += 1;
+  expect((await read()).source).toBe("unavailable");
+  expect(calls).toBe(2);
+
+  // Failure is not pinned for the TTL; the next request retries immediately.
+  expect((await read()).source).toBe("ledger");
+  expect(calls).toBe(3);
+});
+
+it("gateStages never marks a stage passed when blocking findings exist or quorum is unmet", () => {
+  const ci = { ...recorded[0].revisions[0].checks[0], status: "pass" as const, blocks: 0 };
+  const secretWithBlocker = { ...recorded[0].revisions[0].checks[1], status: "pass" as const, blocks: 1 };
+  const nova = { ...recorded[0].revisions[0].checks[2], status: "pass" as const, blocks: 0, family: "amazon-nova" };
+  const qwen = { ...recorded[0].revisions[0].checks[3], status: "pass" as const, blocks: 0, family: "qwen" };
+
+  expect(
+    gateStages({ current: true, signed: true, decision: "fail", time: null, checks: [ci, secretWithBlocker, nova, qwen] }),
+  ).toEqual([
+    ["CI checks", "pass"],
+    ["Secret scan", "fail"],
+    ["Model reviews", "pass"],
+    ["Human sign-off", "pass"],
+  ]);
+
+  const cleanSecret = { ...secretWithBlocker, blocks: 0 };
+  // With 3 required families and only 2 passing votes, Model reviews stays pending.
+  expect(
+    gateStages({ current: true, signed: false, decision: "pending", time: null, checks: [ci, cleanSecret, nova, qwen] }, 3),
+  ).toEqual([
+    ["CI checks", "pass"],
+    ["Secret scan", "pass"],
+    ["Model reviews", "pending"],
+    ["Human sign-off", "pending"],
+  ]);
+
+  // Even with default threshold 2, never show all stages passed while the gate decision is still pending.
+  expect(
+    gateStages({ current: true, signed: true, decision: "pending", time: null, checks: [ci, cleanSecret, nova, qwen] }),
+  ).toEqual([
+    ["CI checks", "pass"],
+    ["Secret scan", "pass"],
+    ["Model reviews", "pending"],
+    ["Human sign-off", "pass"],
+  ]);
 });
