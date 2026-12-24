@@ -12,6 +12,7 @@
  * the model-family quorum; then human sign-off; only then `pass`.
  */
 import type { EvaluateGate, Evidence, EvidenceKind, GateResult } from "../contracts";
+import { modelFamilyOf } from "../models/registry";
 
 const KIND_LABEL: Record<EvidenceKind, string> = {
   ci_check: "CI check",
@@ -96,22 +97,35 @@ export const evaluateGate: EvaluateGate = ({ policy, evidence, signedOff }): Gat
 
   // Model reviews: any failed latest review fails; the rest must reach the family quorum.
   let familiesPassed = 0;
-  if (policy.minModelFamilies > 0) {
-    const reviews = ofKind("model_review");
+  const independent = policy.authorFamily !== undefined;
+  const minimum = independent ? Math.max(2, policy.minModelFamilies) : policy.minModelFamilies;
+  if (minimum > 0) {
+    if (policy.authorFamily === null) waiting.push("Authorship unverified: no trusted author record for this repository, base and head.");
+    if (policy.authorFamily) notes.push(`Reviews from the author family (${policy.authorFamily}) do not count toward the quorum.`);
+    // With configured reviewers, a review by any other model (e.g. one since replaced) doesn't count.
+    const allowed = policy.reviewerModels && policy.reviewerModels.length > 0 ? new Set(policy.reviewerModels) : null;
+    if (independent && policy.authorFamily && allowed) {
+      const eligible = new Set([...allowed].map(modelFamilyOf).filter(f => f && f !== policy.authorFamily));
+      if (eligible.size < minimum) waiting.push(`Configure at least ${minimum} distinct non-author reviewer families. Only ${eligible.size} eligible.`);
+    }
+    const reviews = ofKind("model_review").filter((e) => !allowed || (e.modelId != null && allowed.has(e.modelId)));
     const passedFamilies = new Set<string>();
     for (const e of reviews) {
       judge(e, true);
-      if (e.status === "pass" && e.blockingCount === 0 && e.modelFamily) passedFamilies.add(e.modelFamily);
+      if (e.status !== "pass" || e.blockingCount !== 0) continue;
+      const family = e.modelId ? modelFamilyOf(e.modelId) : e.modelFamily;
+      if (independent && (!e.modelId || !allowed || family === policy.authorFamily)) continue;
+      if (family) passedFamilies.add(family);
     }
     familiesPassed = passedFamilies.size;
   }
 
   if (failed.length > 0) return { decision: "fail", reasons: [...failed, ...waiting, ...notes] };
   if (waiting.length > 0) return { decision: "pending", reasons: [...waiting, ...notes] };
-  if (familiesPassed < policy.minModelFamilies) {
+  if (familiesPassed < minimum) {
     return {
       decision: "pending",
-      reasons: [`Model reviews from ${policy.minModelFamilies} distinct families must pass; ${familiesPassed} have.`, ...notes],
+      reasons: [`Model reviews from ${minimum} distinct families must pass; ${familiesPassed} have.`, ...notes],
     };
   }
   if (policy.humanSignoff && !signedOff) {

@@ -10,7 +10,7 @@ Limpid Gate is a GitHub App that blocks AI-written pull requests until there is 
 - a deterministic security scan,
 - reviews from **two different model families** on Amazon Bedrock, neither of them the family that wrote the code.
 
-Any new push or policy change makes the old proof **stale**. Every merge leaves an append-only record of what approved which commit, and on what evidence.
+Any new push or policy change makes the old proof **stale**. The ledger retains earlier attempts so you can inspect what changed.
 
 > Built for the AWS **Amplify Your Ideas** competition · category `#workplace-efficiency`
 > Live preview: https://preview-mqfx--limpid-gate.amplify.app
@@ -24,8 +24,25 @@ Any new push or policy change makes the old proof **stale**. Every merge leaves 
 | GitHub refuses the merge while `limpid/gate` is pending | Proven on [limpid-gate-demo](https://github.com/magiccreater/limpid-gate-demo): merge refused with HTTP 405, gate pending 3.9 s and 4.8 s after a push ([records](docs/proofs/)) |
 | Deterministic diff scanner (secrets, prompt-injection markers, risky patterns) | Working, unit-tested |
 | Bedrock model-family registry (cross-region prefixes count as one family) | Working, unit-tested |
-| Evidence ledger in Postgres, webhook dedupe | In progress |
-| Bedrock reviewers, family quorum, dashboard, sign-off | Planned |
+| Postgres ledger, webhook deduplication and reviewer quorum | Implemented on this branch, deployment pending |
+| Read-only dashboard | Two recorded demo PRs plus a demo-only ledger view |
+| Authenticated human sign-off | Planned in T-013 |
+
+## Explore the dashboard
+
+Run `npm ci` and `npm run dev`, then open [localhost:3000](http://localhost:3000). Without a backend, the dashboard uses a sanitized recording of the December 14 preview. No AWS or GitHub access is needed for the recording.
+
+Choose **Replay a blocked merge**. The opening shows the recorded failure on PR #5. Everything after **Simulate a fix** is illustrative. Confirm the revision, simulate sign-off, select a new commit or a base update, then choose **Watch it go stale**. Fresh checks alone cannot restore approval. Confirm the new revision to finish. Reset, exit or reload to discard the local simulation. No replay step invokes a model, writes GitHub checks or signs a real PR.
+
+To verify replay isolation, run a production build on localhost port 3181. With Chromium available at `CHROMIUM_PATH` and optional `playwright-core` on `NODE_PATH`, run `node scripts/check-replay.mjs`. The script blocks requests after page load and checks two browser contexts, both change types, keyboard navigation and narrow screens.
+
+To inspect historical evidence separately, follow these steps.
+
+1. Open **codex/v2**. CI passed, but the scanner and both models flagged the change.
+2. Switch to **codex/v3**. The secret scan passed while the reviewers still objected. Compare the reports and blocker counts. A failed review can have zero blocking findings.
+3. Open **Evidence log** for the timeline, or **Review costs** for reported model charges. The two PRs are separate. The recording has no sign-off data.
+
+With `AMPLIFY_BACKEND_URL` configured, the server reads only the two published demo PRs with their recorded base and head commits, showing up to twelve recent revisions per PR. Earlier policy revisions and replaced attempts are stale. The view is read-only. It never triggers a reviewer or changes GitHub. An unavailable backend falls back to the labeled recording. An empty ledger offers the recording separately.
 
 ## How it works
 
@@ -35,8 +52,8 @@ flowchart LR
     GH -->|"pull_request, check_run webhooks"| Hook["Next.js route on Amplify<br/>verify HMAC"]
     Hook --> Gate["Reconcile: read the PR head and<br/>every check run on it now"]
     Gate -->|"limpid/gate: pending / pass / fail"| GH
-    Gate -.planned.-> Ledger[("Postgres evidence ledger")]
-    Gate -.planned.-> Bedrock["Bedrock reviewers<br/>two non-author families"]
+    Gate --> Ledger[("Postgres evidence ledger")]
+    Gate --> Bedrock["Bedrock reviewers<br/>two non-author families"]
 ```
 
 The gate never trusts the webhook payload. Every event triggers the same reconcile step: read the PR's current head, read every check run on that commit, decide, and publish only if our newest `limpid/gate` run disagrees. Duplicate or out-of-order deliveries therefore can't leave an old green verdict in place. Forks and commits with too many check runs to read fail closed (pending).
@@ -123,7 +140,7 @@ aws amplifygen3 deploy          # deploys to the preview environment
 
 ## Competition links
 
-- AWS Agent Toolkit proof: [`docs/proofs/agent-toolkit/`](docs/proofs/agent-toolkit/) (placeholder until the evidence is added)
+- AWS Agent Toolkit proof: [`docs/proofs/agent-toolkit/`](docs/proofs/agent-toolkit/)
 - Demo repo: [magiccreater/limpid-gate-demo](https://github.com/magiccreater/limpid-gate-demo)
 - Demo video: coming with the submission
 - Builder Center article: coming with the submission

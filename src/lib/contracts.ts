@@ -159,6 +159,8 @@ export interface Evidence {
   status: EvidenceStatus;
   blockingCount: number;
   modelFamily: ModelFamily | null;
+  /** The reviewer model's id (model_review only), so the gate can require the configured reviewers. */
+  modelId?: string | null;
   /** False for a late result stored for audit only (e.g. an older CI run recorded after a newer one). */
   counts: boolean;
 }
@@ -173,6 +175,13 @@ export interface GatePolicy {
   patternScan: "block" | "warn" | "off";
   /** Distinct model families whose latest review must pass. 0 turns model review off. */
   minModelFamilies: number;
+  /**
+   * The configured reviewer model ids. When set, only reviews by these models count, and the list is part
+   * of the policy version, so replacing a reviewer starts a new revision. Absent: any allow-listed model.
+   */
+  reviewerModels?: string[];
+  /** Server-resolved author for independent review. Null means unverified. Omitted on legacy and CI-only policies. */
+  authorFamily?: ModelFamily | null;
   /** A human must sign off on this exact revision before the gate passes. */
   humanSignoff: boolean;
 }
