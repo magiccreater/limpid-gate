@@ -331,27 +331,18 @@ export function DashboardView({ data }: { data: Dashboard }) {
         <nav aria-label="Pull requests">
           <small>Recent pull requests</small>
           {pulls.map((p) => (
-            <div className="prRow" key={p.number}>
-              <button
-                aria-pressed={p === pull && view !== "Review costs" && view !== "Replay"}
-                onClick={() => {
-                  setNumber(p.number);
-                  navigate("Pull requests");
-                }}
-              >
-                <Mark status={p.revisions[0].decision} />
-                {p.branch}
-                <span>#{p.number}</span>
-              </button>
-              <Link
-                className="prSignoff"
-                href={`/pr/${repository}/${p.number}`}
-                aria-label={`Sign off on PR #${p.number}`}
-                title={`Sign off on PR #${p.number}`}
-              >
-                <Icon name="check" size={14} />
-              </Link>
-            </div>
+            <button
+              key={p.number}
+              aria-pressed={p === pull && view !== "Review costs" && view !== "Replay"}
+              onClick={() => {
+                setNumber(p.number);
+                navigate("Pull requests");
+              }}
+            >
+              <Mark status={p.revisions[0].decision} />
+              {p.branch}
+              <span>#{p.number}</span>
+            </button>
           ))}
         </nav>
         {data.source === "ledger" && (
@@ -459,8 +450,8 @@ export function DashboardView({ data }: { data: Dashboard }) {
                       </div>
                     </div>
                     <div className="titleActions">
-                      <Link className="github signoffLink" href={`/pr/${repository}/${pull.number}`}>
-                        Sign off <Icon name="check" size={15} />
+                      <Link className="github" href={`/pr/${repository}/${pull.number}`}>
+                        Sign-off status
                       </Link>
                       <a className="github" href={github + "/pull/" + pull.number} target="_blank" rel="noreferrer">
                         View on GitHub <Icon name="external" size={15} />

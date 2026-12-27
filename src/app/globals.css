@@ -167,32 +167,6 @@ aside nav > a:hover,
   background: #25364b;
   filter: none;
 }
-.prRow {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin: 3px 0;
-}
-.prRow button {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-}
-.prSignoff {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 7px;
-  color: #adc0d7;
-  flex: none;
-  text-decoration: none;
-}
-.prSignoff:hover {
-  background: #25364b;
-  color: #80efd5;
-  filter: none;
-}
 nav button[aria-current] {
   color: #80efd5;
   background: #184341;
@@ -308,14 +282,6 @@ main {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-}
-.signoffLink {
-  color: var(--teal);
-  border-color: #9ddcc5;
-  background: #eef9f6;
-}
-.signoffLink:hover {
-  border-color: var(--teal);
 }
 .github,
 select {
