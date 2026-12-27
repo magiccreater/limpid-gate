@@ -27,5 +27,34 @@ The required checks came from one server setting, and only our demo commits had 
 - `author` is a maintainer's declaration for the whole repository, not proof of who wrote a commit.
 - A push to the base branch sends us no event, so an open pull request picks up new rules at its next event. The ruleset's "branch up to date" requirement forces one before a merge.
 
+# T-013b · Sign-off (backend)
+
+## Decisions
+- **Access is checked live, not stored.** Each request asks GitHub whether the signed-in person's GitHub account can write to the repository now. So there is no "link your installation" step, and `installation_members` stays unused for sign-off.
+- **The GitHub account comes from the auth service** (`/auth/list-accounts`), by id, not from anything the browser sends. Email-only users can't sign off.
+- **The PR's author may sign off.** AI-written PRs are often opened from their owner's own account, so refusing the author would lock out solo maintainers.
+
+## API for the screens (Gemini)
+`/api/repos/{owner}/{repo}/pulls/{number}/signoff`, same origin, session cookie. On a deployed app the browser client must be created with `{ auth: { sessionStore: "cookie" } }`, and the root page must create it.
+
+- `GET` → 200 `SignoffView` (`src/lib/signoff/handler.ts`): `state` is `ready`, `signed`, `waiting`, `updating`, `not_required` or `closed`, plus `reasons`, `revisionId`, `headSha`, `signoffs`, `login`.
+- `POST {"revisionId": n}` with the id from `GET` → 200 `{signed, published, view}`. `published: false` means the sign-off is saved and GitHub will follow.
+- 401 `signed_out`, 403 `no_github_account` or `cross_site`, 404 `not_found` (no PR, not installed or no write access), 409 `changed` or `not_ready` (with a fresh `view`), 502 `unavailable`.
+
+## Acceptance criteria
+- AC-151: With evidence ready, a writer's sign-off turns the gate green and is recorded once.
+- AC-152, AC-160: Signed out, no GitHub account, no write access, not installed: nothing is written, and the last ones give the same answer.
+- AC-153: Another site can't use the person's session.
+- AC-154: No sign-off before the other evidence passes.
+- AC-155, AC-156, AC-162: A new head, base, policy or evidence after the page loaded refuses the sign-off.
+- AC-157: The view says when a sign-off isn't needed or possible.
+- AC-158: The sign-off is kept if publishing fails.
+- AC-159: The GitHub id comes from the live session's linked account.
+- AC-161, AC-163: The write is atomic in Postgres, and browsers can't call it.
+
+## Known limit
+A sign-off belongs to the revision. If a check is re-run on the same revision and passes again, the earlier sign-off still counts.
+
 ## Still to do in T-013
-Sign-in, linking a user to an installation, sign-off writes, and the screens.
+- Turn on GitHub sign-in in `amplify.jsonc`. It needs the App's client secret, so it waits for Chintan.
+- The screens.
