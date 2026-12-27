@@ -1,13 +1,52 @@
 {
   "name": "limpid-gate",
   "env": {
-    "production": {},
-    "preview": {}
+    // Deployed: GitHub is the only way to sign in, because sign-off needs a GitHub account.
+    "production": {
+      "backend": {
+        "auth": {
+          "appName": "Limpid Gate",
+          "emailAndPassword": { "enabled": false },
+          "socialProviders": {
+            "github": {
+              "clientId": "Iv23litbleYzC1WFOBMO",
+              "clientSecret": "${env:GITHUB_CLIENT_SECRET}"
+            }
+          }
+        }
+      }
+    },
+    "preview": {
+      "backend": {
+        "auth": {
+          "appName": "Limpid Gate",
+          "emailAndPassword": { "enabled": false },
+          "socialProviders": {
+            "github": {
+              "clientId": "Iv23litbleYzC1WFOBMO",
+              "clientSecret": "${env:GITHUB_CLIENT_SECRET}"
+            }
+          }
+        }
+      }
+    }
   },
   "deploy": {
     "install": "npm ci",
     "build": "npx @aws-amplifygen3/adapter-nextjs",
     "output_directory": ".amplify"
   },
-  "backend": {}
+  "backend": {
+    // Local stack only: the env blocks above replace this one. The database tests sign in by email.
+    "auth": {
+      "appName": "Limpid Gate",
+      "emailAndPassword": { "enabled": true },
+      "socialProviders": {
+        "github": {
+          "clientId": "Iv23litbleYzC1WFOBMO",
+          "clientSecret": "${env:GITHUB_CLIENT_SECRET}"
+        }
+      }
+    }
+  }
 }

@@ -127,6 +127,25 @@ GitHub doesn't resend a failed webhook on its own. The `Recover` workflow (`.git
 
 On the repository you protect, require the `limpid/gate` status check **from your Limpid App only**, and require branches to be up to date. `scripts/t004/apply-ruleset.mjs` sets this ruleset on the demo repo, with no bypass actors, so admins are blocked too.
 
+#### GitHub sign-in (needed for human sign-off)
+
+Sign-in uses the same GitHub App. In the App's settings on GitHub:
+
+1. Add the callback URL `<AMPLIFY_BACKEND_URL>/auth/callback/github`. `aws amplifygen3 backend info --env preview` prints the backend URL. For the local stack, add `http://localhost:<port>/auth/callback/github` too.
+2. Under account permissions, set **Email addresses** to read-only.
+3. Generate a client secret.
+
+Then put your App's client ID in `amplify.jsonc` (`backend.auth.socialProviders.github.clientId`) and give the secret to each place that needs it:
+
+```bash
+# Local stack: this gitignored file. `aws amplifygen3 local run` won't start without the line.
+echo 'GITHUB_CLIENT_SECRET=<your secret>' >> .secrets/client_secrets.env && chmod 600 .secrets/client_secrets.env
+# Deployed: `aws amplifygen3 deploy` is refused until this is set.
+sed -n 's/^GITHUB_CLIENT_SECRET=//p' .secrets/client_secrets.env | tr -d '\n' | aws amplifygen3 var set GITHUB_CLIENT_SECRET --secret --scope BACKEND --env preview
+```
+
+Without a real App, any value works for running the local stack; only signing in fails.
+
 ### 7. Set the rules for a repository (`.limpid.yml`)
 
 Commit this file to the **base branch** of the repository you protect. Every key except `version` is optional.
