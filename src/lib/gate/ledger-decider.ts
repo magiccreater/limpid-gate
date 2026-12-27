@@ -20,7 +20,7 @@ import type { EvidenceStatus, GatePolicy } from "../contracts";
 import type { GateLedger, ReviewQueue } from "../ledger/store";
 import { revisionPolicy } from "./authorship";
 import { evaluateGate } from "./evaluate";
-import { needsReview, policyVersion } from "./policy";
+import { invalidPolicyVersion, needsReview, policyVersion } from "./policy";
 import type { Decider, ReconcileContext } from "./reconcile";
 import { POLICY_FILE } from "./repo-policy";
 import { isTrusted, type ObservedCheckRun } from "./spike";
@@ -48,18 +48,11 @@ export function ledgerDecider(
   configured: GatePolicy,
 ): Decider {
   return async (pull, evidenceRuns, ctx: ReconcileContext = {}) => {
-    if (pull.repoPolicy?.kind === "invalid") {
-      return { kind: "fail", summary: `\`${POLICY_FILE}\` on the base branch is invalid, so the gate stays closed: ${pull.repoPolicy.error}.` };
-    }
-    const policy = revisionPolicy(configured, pull);
-    const version = policyVersion(policy);
     const guard = () => {
       ctx.signal?.throwIfAborted();
       ctx.assertCanPublish?.();
     };
-
-    guard();
-    const { revisionId, eligibleSince } = await store.syncRevision({
+    const revision = (policyVersion: string) => ({
       githubInstallationId: ref.githubInstallationId,
       accountLogin: ref.owner,
       githubRepoId: pull.baseRepoId,
@@ -67,8 +60,25 @@ export function ledgerDecider(
       prNumber: pull.number,
       headSha: pull.headSha,
       baseSha: pull.baseSha,
-      policyVersion: version,
+      policyVersion,
     });
+
+    if (pull.repoPolicy?.kind === "invalid") {
+      // Its own revision, so the ledger shows the same red as GitHub and the previous pass is no longer current.
+      const reason = `\`${POLICY_FILE}\` on the base branch is invalid, so the gate stays closed: ${pull.repoPolicy.error}.`;
+      guard();
+      const { revisionId } = await store.syncRevision(revision(invalidPolicyVersion(pull.repoPolicy.error)));
+      guard();
+      const { version } = await store.snapshot(revisionId);
+      guard();
+      // "stale" means another run moved the PR on; reconcile reads GitHub again after publishing.
+      await store.recordDecision(revisionId, version, { decision: "fail", reasons: [reason] });
+      return { kind: "fail", summary: reason };
+    }
+
+    const policy = revisionPolicy(configured, pull);
+    guard();
+    const { revisionId, eligibleSince } = await store.syncRevision(revision(policyVersion(policy)));
 
     // The scan and model reviews run as a review job (T-008b); queueing is idempotent per revision.
     if (needsReview(policy)) {

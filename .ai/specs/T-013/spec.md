@@ -16,8 +16,10 @@ The required checks came from one server setting, and only our demo commits had 
 - AC-133, AC-134: The file chooses the CI checks and names the author. For everything else it can only add to the server's rules. The author's family never counts.
 - AC-135: With no declaration, an invalid file or a fork, authorship stays unverified. Our reviewed record of exact commits wins over the file.
 - AC-136, AC-137: Any change to the effective rules changes the policy version, so older evidence is stale (adversarial test 10).
-- AC-138: An invalid file fails the gate with its reason.
+- AC-138: An invalid file fails the gate with its reason. The ledger records it as its own revision, so a repaired file needs fresh evidence.
 - AC-139: Models are called only when at least two independent families are eligible.
+- AC-142: An invalid file stops paid reviews, and the review job waits instead of finishing.
+- AC-143: An oversized file is refused without downloading all of it.
 - AC-140: The file is read from the base branch's tip. Only a 404 means "no file"; any other error is retried.
 - AC-141: Any GitHub Actions check run triggers a reconcile, because a file can require any of them.
 

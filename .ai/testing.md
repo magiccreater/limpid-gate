@@ -38,14 +38,13 @@
 | 7 | `author-quorum.test.ts` AC-092 | CI |
 | 8 | `src/lib/review/review.test.ts` test_ac_001, test_ac_002; `completion.test.ts` | CI |
 | 9 | `review.test.ts` test_ac_004 (both reviewers obey the injection; the scan still blocks) | CI, with fake models |
-| 10 | `policy.test.ts`, `evaluate.test.ts` and `ledger-decider.test.ts` test_ac_005 | CI, for configured policy |
+| 10 | `policy.test.ts`, `evaluate.test.ts` and `ledger-decider.test.ts` test_ac_005; `repo-policy.test.ts` AC-136, AC-137 (`.limpid.yml`) | CI |
 | 11 | `src/lib/github/webhook-handler.test.ts` test_ac_001; `ledger.integration.test.ts` test_ac_007 | CI; local stack |
 | 12 | `src/lib/dashboard/replay.test.ts` AC-123; `scripts/check-replay.mjs` (run by hand) | CI, partly |
 
 Still open before release:
 - **1:** not in CI.
 - **9:** re-run against live models once Bedrock access is back.
-- **10:** covers policy changes from configuration. `.limpid.yml` isn't loaded yet (T-013).
 - **12:** the public mode is a replay that calls no model and writes nothing, so there is no budget to stop at.
 
 Run the database tests: start the stack with `aws amplifygen3 local run`, then `LIMPID_DB_TESTS=1 LIMPID_BACKEND_URL=http://localhost:3001 npx vitest run src/lib/ledger` (the URL is `local.endpoint` in `amplify.local.json`).

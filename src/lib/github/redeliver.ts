@@ -52,6 +52,10 @@ export async function redeliverFailed(api: DeliveryApi, now = new Date(), signal
   }
   due.sort((a, b) => a.latest.deliveredAt.getTime() - b.latest.deliveredAt.getTime());
   for (const { guid, latest } of due.slice(0, REDELIVER_LIMIT)) {
+    if (signal?.aborted) {
+      result.complete = false; // out of time: the next run asks for the rest
+      break;
+    }
     try {
       await api.redeliver(latest.id, signal);
       result.redelivered.push(guid);

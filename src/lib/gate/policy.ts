@@ -49,6 +49,14 @@ export function policyVersion(policy: GatePolicy): string {
   return `sha256:${createHash("sha256").update(canonicalPolicyJson(policy)).digest("hex")}`;
 }
 
+/**
+ * The version recorded while `.limpid.yml` is invalid. No valid policy can have it, so the broken file gets its
+ * own revision: nothing collected before or after it counts there.
+ */
+export function invalidPolicyVersion(error: string): string {
+  return `sha256:${createHash("sha256").update(JSON.stringify({ v: 1, invalidPolicyFile: error })).digest("hex")}`;
+}
+
 /** The default policy with these trusted checks required (the webhook's configuration). */
 export function policyFromTrusted(trusted: GatePolicy["requiredCiChecks"]): GatePolicy {
   return { ...defaultPolicy({}), requiredCiChecks: trusted };

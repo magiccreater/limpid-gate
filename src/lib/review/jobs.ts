@@ -16,6 +16,7 @@
 import { backoffMs, beforeDeadline, JobDeadlineError, MAX_ATTEMPTS, PUBLISH_MARGIN_MS } from "../gate/jobs";
 import { resolveAuthor } from "../gate/authorship";
 import type { GateGitHub } from "../gate/reconcile";
+import { POLICY_FILE } from "../gate/repo-policy";
 import { modelFamilyOf } from "../models/registry";
 import type { LedgerStore, ReviewJob } from "../ledger/store";
 import { planChunks, DEFAULT_REVIEW_LIMITS, type ReviewLimits } from "./chunk";
@@ -32,6 +33,8 @@ export const REVIEW_LEASE_MS = 120_000;
 export const REVIEW_BUDGET_MS = 45_000;
 /** How long a job waits when running reviews hold the budget: by then their leases have ended. */
 export const BUDGET_HOLD_RETRY_MS = REVIEW_LEASE_MS;
+/** How long a job waits while the repository's policy file is invalid. */
+export const INVALID_POLICY_RETRY_MS = 5 * 60_000;
 
 export interface ReviewConfig {
   /** Enabled by the deployed configuration. Offline fixtures may omit it. */
@@ -60,7 +63,7 @@ export interface ReviewRunResult {
   dead: number[];
   /** Leased jobs whose outcome couldn't be recorded (lease lost) or that weren't reached in budget. */
   lost: number[];
-  /** Jobs stopped by the budget: they run again in minutes (held) or at the next UTC day (spent), without using an attempt. */
+  /** Jobs that run again later without using an attempt: in minutes if running reviews hold the budget or the policy file is invalid, or at the next UTC day if the budget is spent. */
   deferred: number[];
 }
 
@@ -140,10 +143,15 @@ async function reviewRevision(deps: ReviewRunnerDeps, job: ReviewJob, deadline: 
     if (!gh.getPull) throw new Error("cannot verify review authorship without a pull snapshot");
     const pull = await gh.getPull(job.prNumber, signal);
     if (pull.state !== "open" || pull.number !== job.prNumber || pull.baseSha !== job.baseSha || pull.headSha !== job.headSha) return "reviewed";
+    // The gate fails on an invalid file whatever the reviews say, so don't pay for them. Wait rather than finish:
+    // the job would otherwise never run if the file is repaired before the gate has seen it broken.
+    if (pull.repoPolicy?.kind === "invalid") return { deferUntil: new Date(now().getTime() + INVALID_POLICY_RETRY_MS), reason: `${POLICY_FILE} on the base branch is invalid` };
     const family = resolveAuthor(pull);
     if (!family) return "reviewed";
     reviewers = reviewers.filter(r => r.family !== family && modelFamilyOf(r.modelId) === r.family);
-    if (new Set(reviewers.map(r => r.family)).size < 2) return "reviewed";
+    // Fewer eligible families than the policy needs can never pass, so don't pay for a partial set.
+    const needed = Math.max(2, pull.repoPolicy?.kind === "ok" ? pull.repoPolicy.policy.minModelFamilies ?? 0 : 0);
+    if (new Set(reviewers.map(r => r.family)).size < needed) return "reviewed";
   }
 
   if (!reviews.model) {
@@ -248,7 +256,7 @@ export async function runReviewJobs(deps: ReviewRunnerDeps, options: { now?: () 
     try {
       kind = await beforeDeadline(reviewRevision(deps, job, deadline, now, controller.signal, guard), deadline, `review job ${job.id}`, now);
       if (typeof kind === "object") {
-        // Stopped by the budget, not a failure: wait for it and keep the attempt.
+        // Stopped by the budget or an invalid policy file, not a failure: wait and keep the attempt.
         attempts = job.attempts;
         outcome = { retryAt: kind.deferUntil, error: kind.reason };
       } else {

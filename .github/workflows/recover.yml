@@ -1,6 +1,6 @@
 name: Recover
 
-# Runs what a failed request left behind: due jobs, then failed webhook deliveries.
+# Repairs what a failed request left behind: resends failed webhook deliveries, then runs due jobs.
 # Does nothing until the repository variable LIMPID_APP_URL is set.
 on:
   schedule:
