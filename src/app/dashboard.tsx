@@ -1,7 +1,9 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { AuthBar } from "./auth-bar";
 import {
   recorded as samples,
   gateStages,
@@ -321,6 +323,10 @@ export function DashboardView({ data }: { data: Dashboard }) {
               {v}
             </button>
           ))}
+          <Link href="/install" className="repo" style={{ marginTop: 4 }}>
+            <Icon name="lock" size={16} />
+            Install on your repo
+          </Link>
         </nav>
         <nav aria-label="Pull requests">
           <small>Recent pull requests</small>
@@ -397,6 +403,7 @@ export function DashboardView({ data }: { data: Dashboard }) {
               </button>
             </>
           )}
+          <AuthBar returnTo="/" tone="light" hideWhenUnconfigured />
         </header>
         <main tabIndex={-1}>
           {view === "Replay" ? (
