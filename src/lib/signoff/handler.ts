@@ -98,13 +98,15 @@ async function handle(request: Request, params: { owner: string; repo: string; n
   if (!pull) return notFound();
 
   const { view, version, ref } = await look(deps, repo, pull, login);
+  /** What's true now, from GitHub and the ledger: `view` is out of date once we've tried to sign. */
+  const fresh = async () => (await look(deps, repo, (await repo.getPull(prNumber)) ?? pull, login)).view;
   if (!signing) return reply(200, view);
 
   if (wanted !== view.revisionId) return reply(409, { error: "changed", message: "This pull request changed since you opened it. Look again before signing.", view });
   if (wanted === null || view.state !== "ready" || version === null || !ref) return reply(409, { error: "not_ready", view });
   const outcome = await deps.store.signOff(wanted, version, { userId: signer.userId, githubUserId: signer.githubUserId, githubLogin: login });
   log({ outcome, revision: wanted, pr: `${ref.owner}/${ref.repo}#${ref.prNumber}`, githubUserId: signer.githubUserId });
-  if (outcome === "stale") return reply(409, { error: "changed", message: "The evidence changed while you were signing. Look again before signing.", view });
+  if (outcome === "stale") return reply(409, { error: "changed", message: "The evidence changed while you were signing. Look again before signing.", view: await fresh() });
   // The sign-off is saved. If publishing fails here, the queued job is retried by the drain.
   let published = true;
   try {
@@ -113,7 +115,7 @@ async function handle(request: Request, params: { owner: string; repo: string; n
     published = false;
     log({ stage: "reconcile", revision: wanted, error: e instanceof Error ? e.message : String(e) });
   }
-  return reply(200, { signed: true, published, view: (await look(deps, repo, pull, login)).view });
+  return reply(200, { signed: true, published, view: await fresh() });
 }
 
 async function look(deps: SignoffDeps, repo: SignoffRepo, pull: PullSnapshot, login: string): Promise<{ view: SignoffView; version: number | null; ref: PrRef | null }> {

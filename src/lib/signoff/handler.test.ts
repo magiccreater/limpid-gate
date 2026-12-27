@@ -122,12 +122,12 @@ describe("sign-off (T-013b)", () => {
     const read = store.snapshot.bind(store);
     vi.spyOn(store, "snapshot").mockImplementationOnce(async (id) => {
       const snap = await read(id);
-      await store.startAttempt(id, "secret_scan", "limpid-scanner"); // lands right after our read
+      await store.recordCiRun(id, { source: "verify", producerAppId: CI, checkRunId: 2, status: "running" }); // a re-run starts right after our read
       return snap;
     });
     const res = await post({ revisionId });
     expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({ error: "changed" });
+    expect(await res.json()).toMatchObject({ error: "changed", view: { state: "waiting", reasons: [expect.stringContaining("verify")] } });
     expect(store.signoffs).toHaveLength(0);
   });
 

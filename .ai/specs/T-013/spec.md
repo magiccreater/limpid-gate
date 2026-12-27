@@ -37,7 +37,7 @@ The required checks came from one server setting, and only our demo commits had 
 ## API for the screens (Gemini)
 `/api/repos/{owner}/{repo}/pulls/{number}/signoff`, same origin, session cookie. On a deployed app the browser client must be created with `{ auth: { sessionStore: "cookie" } }`, and the root page must create it.
 
-- `GET` → 200 `SignoffView` (`src/lib/signoff/handler.ts`): `state` is `ready`, `signed`, `waiting`, `updating`, `not_required` or `closed`, plus `reasons`, `revisionId`, `headSha`, `signoffs`, `login`.
+- `GET` → 200 `SignoffView` (`src/lib/signoff/handler.ts`): `state` is `ready`, `signed`, `waiting`, `updating`, `not_required` or `closed`, plus `reasons`, `revisionId`, `headSha`, `baseSha`, `signoffs`, `login`.
 - `POST {"revisionId": n}` with the id from `GET` → 200 `{signed, published, view}`. `published: false` means the sign-off is saved and GitHub will follow.
 - 401 `signed_out`, 403 `no_github_account` or `cross_site`, 404 `not_found` (no PR, not installed or no write access), 409 `changed` or `not_ready` (with a fresh `view`), 502 `unavailable`.
 
