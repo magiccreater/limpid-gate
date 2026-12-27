@@ -132,7 +132,7 @@ Converged 2026-12-14 (Claude), for part a.
   - there is one job per revision, and only the lease holder records an outcome;
   - concurrent reservations never exceed the cap, and settling releases the reservation.
 - AC-114 (Codex P1 on #21): the policy names the configured reviewer models, so replacing one (same count) changes the policy version: a new revision, pending, with its own review job. Only reviews by the named models count.
-- AC-115 (Codex P1): a job stopped by the budget is retried at the next UTC day without using an attempt, and then runs.
+- AC-115 (Codex P1): a job stopped by the budget is retried at the next UTC day without using an attempt, and then runs. If only running reviews hold the budget, it is retried in minutes instead (T-025).
 - AC-116: a review whose bound is larger than the whole daily cap records why and is not retried.
 - AC-117 (Codex P1): the cap is hard. A review reserves its bound: per call, the prompt's UTF-8 bytes plus 256 tokens in, `maxTokens` out (a tokenizer never makes more tokens than bytes). So actual spend never exceeds the reservation, even when every call is sent and never answered (those are metered at the bound). A run that breaks off part-way settles at the bound.
 - AC-118 (Postgres, migration `20261214025000_review_budget_hard_cap.sql`): reservations are recorded on their job with an id. Settling is keyed by that id and happens at most once. A run that died after reserving has its reservation counted as spent by the job's next run. anon can't call the helpers.

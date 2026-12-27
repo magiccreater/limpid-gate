@@ -10,7 +10,8 @@
  * deadline, settle the actual cost, and queue a reconcile so the gate
  * re-evaluates and publishes. Every way this can go wrong records a failure
  * or an error, never a pass: no diff, no model, no budget, a timeout. A job
- * stopped by the budget waits for the next UTC day without using an attempt.
+ * stopped by the budget waits without using an attempt: a couple of minutes if
+ * running reviews hold the money, or the next UTC day if it is spent.
  */
 import { backoffMs, beforeDeadline, JobDeadlineError, MAX_ATTEMPTS, PUBLISH_MARGIN_MS } from "../gate/jobs";
 import { trustedAuthor } from "../gate/authorship";
@@ -29,6 +30,8 @@ import type { ReviewModel, Reviewer } from "./types";
 export const REVIEW_LEASE_MS = 120_000;
 /** A drain request's review time: inside the 60 s request cap, with room to answer. */
 export const REVIEW_BUDGET_MS = 45_000;
+/** How long a job waits when running reviews hold the budget: by then their leases have ended. */
+export const BUDGET_HOLD_RETRY_MS = REVIEW_LEASE_MS;
 
 export interface ReviewConfig {
   /** Enabled by the deployed configuration. Offline fixtures may omit it. */
@@ -55,11 +58,11 @@ export interface ReviewRunResult {
   dead: number[];
   /** Leased jobs whose outcome couldn't be recorded (lease lost) or that weren't reached in budget. */
   lost: number[];
-  /** Jobs stopped by the daily budget: they run again at the next UTC day, without using an attempt. */
+  /** Jobs stopped by the budget: they run again in minutes (held) or at the next UTC day (spent), without using an attempt. */
   deferred: number[];
 }
 
-type ReviewOutcomeKind = "reviewed" | "skipped" | { deferUntil: Date };
+type ReviewOutcomeKind = "reviewed" | "skipped" | { deferUntil: Date; reason: string };
 
 /**
  * Reserve each reviewer’s full input allowance and capped output per chunk.
@@ -165,16 +168,22 @@ async function reviewRevision(deps: ReviewRunnerDeps, job: ReviewJob, deadline: 
   }
   const reservation = await store.reserveJobBudget(job, day, estimate, reviews.dailyCapUsd);
   if (!reservation) {
+    const at = now();
+    const held = await store.budgetFreesSoon(job.installationId, day, estimate, reviews.dailyCapUsd, at);
+    const deferUntil = new Date(Math.min(nextUtcDay(at).getTime(), held ? at.getTime() + BUDGET_HOLD_RETRY_MS : Infinity));
+    const retryTime = `${deferUntil.toISOString().slice(11, 16)} UTC`;
     await recordReviewersWithout(
       store,
       job,
       reviewers,
       "error",
-      "Daily review budget reached",
-      `This installation's model review budget for ${day} (UTC) is $${reviews.dailyCapUsd.toFixed(2)}; this review needs up to $${estimate.toFixed(4)}. It runs again after 00:00 UTC, or a human can review it.`,
+      held ? "Waiting for running reviews" : "Daily review budget reached",
+      held
+        ? `Reviews already running hold the rest of this installation's $${reviews.dailyCapUsd.toFixed(2)} daily review budget until they finish; this review needs up to $${estimate.toFixed(4)}. It can run again from ${retryTime}, or a human can review it.`
+        : `This installation's model review budget for ${day} (UTC) is $${reviews.dailyCapUsd.toFixed(2)}; this review needs up to $${estimate.toFixed(4)}. It can run again from ${retryTime}, or a human can review it.`,
       guard,
     );
-    return { deferUntil: nextUtcDay(now()) };
+    return { deferUntil, reason: held ? "running reviews hold the daily review budget" : "daily review budget reached" };
   }
 
   const charges = new Map<string, number>();
@@ -232,9 +241,9 @@ export async function runReviewJobs(deps: ReviewRunnerDeps, options: { now?: () 
     try {
       kind = await beforeDeadline(reviewRevision(deps, job, deadline, now, controller.signal, guard), deadline, `review job ${job.id}`, now);
       if (typeof kind === "object") {
-        // Stopped by the budget, not a failure: wait for the next day's budget and keep the attempt.
+        // Stopped by the budget, not a failure: wait for it and keep the attempt.
         attempts = job.attempts;
-        outcome = { retryAt: kind.deferUntil, error: "daily review budget reached" };
+        outcome = { retryAt: kind.deferUntil, error: kind.reason };
       } else {
         outcome = "done";
       }
