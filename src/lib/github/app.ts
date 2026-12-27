@@ -34,6 +34,13 @@ export async function githubError(method: string, path: string, response: Respon
 /** Longest a single GitHub API call may take; the caller's signal can end it sooner. */
 export const GITHUB_CALL_TIMEOUT_MS = 5_000;
 
+/** GitHub answered, but not with success. */
+export class GitHubApiError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
 async function githubFetch(path: string, token: string, init: RequestInit = {}): Promise<Response> {
   const timeout = AbortSignal.timeout(GITHUB_CALL_TIMEOUT_MS);
   const response = await fetch(`${GITHUB_API}${path}`, {
@@ -48,7 +55,7 @@ async function githubFetch(path: string, token: string, init: RequestInit = {}):
     },
     cache: "no-store",
   });
-  if (!response.ok) throw new Error(await githubError(init.method ?? "GET", path, response));
+  if (!response.ok) throw new GitHubApiError(response.status, await githubError(init.method ?? "GET", path, response));
   return response;
 }
 
@@ -139,6 +146,40 @@ export async function publishGateCheck(token: string, check: GateCheck, signal?:
       output: { title: check.title, summary: check.summary },
     }),
   });
+}
+
+/** Null instead of an error when GitHub answers 404. */
+async function orNull<T>(answer: Promise<T>): Promise<T | null> {
+  try {
+    return await answer;
+  } catch (e) {
+    if (e instanceof GitHubApiError && e.status === 404) return null;
+    throw e;
+  }
+}
+
+/** The App's installation on a repository, or null if there is none (or no such repository). */
+export async function repoInstallation(config: ReturnType<typeof readAppConfig>, owner: string, repo: string): Promise<number | null> {
+  const found = await orNull(github<{ id: number }>(`/repos/${owner}/${repo}/installation`, createAppJwt(config.appId, config.privateKeyPem)));
+  return found?.id ?? null;
+}
+
+/**
+ * The account's current login if it can write to the repository now, else null.
+ * Logins can be renamed and reused, so the answer must be for the same account id.
+ */
+export async function writerLogin(token: string, owner: string, repo: string, githubUserId: number): Promise<string | null> {
+  const user = await orNull(github<{ login: string }>(`/user/${githubUserId}`, token));
+  if (!user) return null;
+  const path = `/repos/${owner}/${repo}/collaborators/${encodeURIComponent(user.login)}/permission`;
+  const access = await orNull(github<{ permission: string; user: { id: number } | null }>(path, token));
+  // GitHub reports "maintain" as write and "triage" as read here.
+  return access?.user?.id === githubUserId && (access.permission === "admin" || access.permission === "write") ? user.login : null;
+}
+
+/** The pull request, or null if there's no such one. */
+export function findPull(token: string, owner: string, repo: string, pullNumber: number): Promise<ApiPull | null> {
+  return orNull(getPull(token, owner, repo, pullNumber));
 }
 
 /**

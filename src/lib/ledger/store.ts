@@ -87,6 +87,21 @@ export interface RevisionSnapshot {
 /** stale: the ledger changed since the snapshot, or the revision isn't current. Nothing is appended. */
 export type DecisionWrite = "appended" | "unchanged" | "stale";
 
+export interface SignoffRecord {
+  githubLogin: string | null;
+  signedAt: string;
+}
+
+export interface CurrentRevision {
+  revisionId: number;
+  /** "owner/repo" as the ledger knows it. */
+  fullName: string;
+  headSha: string;
+  baseSha: string;
+  policyVersion: string;
+  signoffs: SignoffRecord[];
+}
+
 /** The ledger side of the gate (T-007): revisions, server-numbered attempts, decisions. */
 export interface GateLedger {
   /**
@@ -171,6 +186,10 @@ export interface LedgerStore extends GateLedger, ReviewQueue {
   finishJob(job: ReconcileJob, attempts: number, outcome: JobOutcome): Promise<FinishResult>;
   /** The job's status now, or null if there's no such job. */
   jobStatus(id: number): Promise<"pending" | "done" | "dead" | null>;
+  /** The PR's current revision without changing anything, or null if the ledger doesn't know the PR (T-013b). */
+  currentRevision(githubInstallationId: number, githubRepoId: number, prNumber: number): Promise<CurrentRevision | null>;
+  /** Records a sign-off evaluated from the snapshot at `version`. stale: something changed since, nothing written. */
+  signOff(revisionId: number, version: number, by: { userId: string; githubUserId: number; githubLogin: string }): Promise<"signed" | "already" | "stale">;
 }
 
 const MAX_ERROR = 500;
@@ -233,7 +252,7 @@ export class MemoryLedgerStore implements LedgerStore {
   revisions: (RevisionInput & { id: number; prId: number; createdAt: Date })[] = [];
   evidence: MemEvidence[] = [];
   decisions: { revisionId: number; decision: GateResult["decision"]; reasons: string[] }[] = [];
-  signoffs: { revisionId: number; userId: string }[] = [];
+  signoffs: { revisionId: number; userId: string; githubLogin: string | null; signedAt: string }[] = [];
   /** The clock that stamps revisions (the database's now() in Postgres). */
   clock: () => Date = () => new Date();
   private nextId = 1;
@@ -317,10 +336,22 @@ export class MemoryLedgerStore implements LedgerStore {
     return "recorded" as const;
   }
 
-  /** Test helper: a human signs off on a revision. */
-  signOff(revisionId: number, userId: string) {
-    this.signoffs.push({ revisionId, userId });
+  async currentRevision(githubInstallationId: number, githubRepoId: number, prNumber: number): Promise<CurrentRevision | null> {
+    const pr = this.prs.get(`${githubInstallationId}:${githubRepoId}:${prNumber}`);
+    const rev = this.revisions.find((r) => r.id === pr?.currentRevision);
+    if (!rev) return null;
+    const signoffs = this.signoffs.filter((s) => s.revisionId === rev.id).map(({ githubLogin, signedAt }) => ({ githubLogin, signedAt }));
+    return { revisionId: rev.id, fullName: rev.fullName, headSha: rev.headSha, baseSha: rev.baseSha, policyVersion: rev.policyVersion, signoffs };
+  }
+
+  async signOff(revisionId: number, version: number, by: { userId: string; githubUserId: number; githubLogin: string }) {
+    const pr = this.prOf(revisionId);
+    if (pr.currentRevision !== revisionId) return "stale" as const;
+    if (this.signoffs.some((s) => s.revisionId === revisionId && s.userId === by.userId)) return "already" as const;
+    if (pr.version !== version) return "stale" as const;
+    this.signoffs.push({ revisionId, userId: by.userId, githubLogin: by.githubLogin, signedAt: this.clock().toISOString() });
     this.bump(revisionId);
+    return "signed" as const;
   }
 
   async snapshot(revisionId: number): Promise<RevisionSnapshot> {
@@ -651,6 +682,33 @@ export class PostgresLedgerStore implements LedgerStore {
     const { data, error } = await this.db.from("reconcile_jobs").select("status").eq("id", id).maybeSingle();
     check(error, "read job");
     return ((data as { status?: "pending" | "done" | "dead" } | null)?.status ?? null) as "pending" | "done" | "dead" | null;
+  }
+
+  async currentRevision(githubInstallationId: number, githubRepoId: number, prNumber: number): Promise<CurrentRevision | null> {
+    const { data, error } = await this.db.rpc("limpid_current_revision", { p_github_installation: githubInstallationId, p_github_repo: githubRepoId, p_pr: prNumber });
+    check(error, "read current revision");
+    const r = data as { revision_id: number; full_name: string; head_sha: string; base_sha: string; policy_version: string; signoffs: { github_login: string | null; signed_at: string }[] } | null;
+    if (!r) return null;
+    return {
+      revisionId: Number(r.revision_id),
+      fullName: r.full_name,
+      headSha: r.head_sha,
+      baseSha: r.base_sha,
+      policyVersion: r.policy_version,
+      signoffs: r.signoffs.map((s) => ({ githubLogin: s.github_login, signedAt: s.signed_at })),
+    };
+  }
+
+  async signOff(revisionId: number, version: number, by: { userId: string; githubUserId: number; githubLogin: string }) {
+    const { data, error } = await this.db.rpc("limpid_sign_off", {
+      p_revision: revisionId,
+      p_version: version,
+      p_user: by.userId,
+      p_github_user: by.githubUserId,
+      p_github_login: by.githubLogin,
+    });
+    check(error, "sign off");
+    return data as "signed" | "already" | "stale";
   }
 
   async syncRevision(input: RevisionInput) {
