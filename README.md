@@ -116,6 +116,13 @@ For local development put them in `.env.local` (git-ignored) and restart `npm ru
 
 Install the App on the repository you want to protect, open a pull request there, and the `limpid/gate` check appears on it.
 
+### Recover from failures (recommended)
+
+GitHub doesn't resend a failed webhook on its own. The `Recover` workflow (`.github/workflows/recover.yml`) runs every 5 minutes, asks GitHub to resend failed deliveries from the last 24 hours, and runs any due jobs. GitHub can start scheduled workflows late. To turn it on:
+
+1. Set `LIMPID_DRAIN_SECRET` (at least 32 random characters) on the app, and add the same value as a repository secret with that name.
+2. Set the repository variable `LIMPID_APP_URL` to your app's URL. Without it the workflow does nothing.
+
 ### 6. Require the gate
 
 On the repository you protect, require the `limpid/gate` status check **from your Limpid App only**, and require branches to be up to date. `scripts/t004/apply-ruleset.mjs` sets this ruleset on the demo repo, with no bypass actors, so admins are blocked too.

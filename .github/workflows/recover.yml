@@ -1,0 +1,39 @@
+name: Recover
+
+# Runs what a failed request left behind: due jobs, then failed webhook deliveries.
+# Does nothing until the repository variable LIMPID_APP_URL is set.
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: recover
+  cancel-in-progress: false
+
+jobs:
+  recover:
+    if: vars.LIMPID_APP_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      APP_URL: ${{ vars.LIMPID_APP_URL }}
+      DRAIN_SECRET: ${{ secrets.LIMPID_DRAIN_SECRET }}
+    steps:
+      - name: Drain due jobs and redeliver failed webhooks
+        run: |
+          set -euo pipefail
+          case "$APP_URL" in https://*) ;; *) echo "LIMPID_APP_URL must start with https://" >&2; exit 1 ;; esac
+          call() {
+            # The header comes from stdin, so the secret is never in the process list.
+            printf 'x-limpid-drain-secret: %s\n' "$DRAIN_SECRET" |
+              curl --fail-with-body --silent --show-error --max-time 70 --proto '=https' -X POST -H @- "${APP_URL%/}$1"
+            echo
+          }
+          failed=0
+          call /api/internal/deliveries/redeliver || failed=1
+          # Each drain runs at most one review.
+          for _ in 1 2 3; do call /api/internal/jobs/drain || failed=1; done
+          exit "$failed"

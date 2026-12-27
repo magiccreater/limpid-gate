@@ -34,7 +34,7 @@ export async function githubError(method: string, path: string, response: Respon
 /** Longest a single GitHub API call may take; the caller's signal can end it sooner. */
 export const GITHUB_CALL_TIMEOUT_MS = 5_000;
 
-async function github<T>(path: string, token: string, init: RequestInit = {}): Promise<T> {
+async function githubFetch(path: string, token: string, init: RequestInit = {}): Promise<Response> {
   const timeout = AbortSignal.timeout(GITHUB_CALL_TIMEOUT_MS);
   const response = await fetch(`${GITHUB_API}${path}`, {
     ...init,
@@ -49,7 +49,11 @@ async function github<T>(path: string, token: string, init: RequestInit = {}): P
     cache: "no-store",
   });
   if (!response.ok) throw new Error(await githubError(init.method ?? "GET", path, response));
-  return (await response.json()) as T;
+  return response;
+}
+
+async function github<T>(path: string, token: string, init: RequestInit = {}): Promise<T> {
+  return (await (await githubFetch(path, token, init)).json()) as T;
 }
 
 /** Largest diff we accept from GitHub; a bigger one is too large to review, whatever the policy cap says. */
@@ -228,4 +232,44 @@ export async function listCheckRuns(token: string, owner: string, repo: string, 
       { signal },
     ),
   );
+}
+
+/** One attempt to deliver a webhook. Redeliveries share the guid. */
+export interface AppDelivery {
+  /** A string: GitHub's delivery ids can exceed Number.MAX_SAFE_INTEGER. */
+  id: string;
+  guid: string;
+  deliveredAt: Date;
+  /** 0 when GitHub got no answer. */
+  statusCode: number;
+}
+
+export const MAX_DELIVERY_PAGES = 5;
+
+/** The App's webhook deliveries since `since`, newest first (GitHub's order). */
+export async function listAppDeliveries(config: GitHubAppConfig, since: Date, signal?: AbortSignal): Promise<{ deliveries: AppDelivery[]; complete: boolean }> {
+  const jwt = createAppJwt(config.appId, config.privateKeyPem);
+  const deliveries: AppDelivery[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < MAX_DELIVERY_PAGES; page++) {
+    const path: string = `/app/hook/deliveries?per_page=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+    const response = await githubFetch(path, jwt, { signal });
+    // Quote the ids before parsing, so large ones keep every digit.
+    const rows = JSON.parse((await response.text()).replace(/"id":\s*(\d+)/g, '"id":"$1"')) as { id: string; guid: string; delivered_at: string; status_code: number }[];
+    for (const r of rows) {
+      const deliveredAt = new Date(r.delivered_at);
+      if (deliveredAt < since) return { deliveries, complete: true };
+      deliveries.push({ id: r.id, guid: r.guid, deliveredAt, statusCode: r.status_code });
+    }
+    const next = /<([^>]+)>;\s*rel="next"/.exec(response.headers.get("link") ?? "")?.[1];
+    cursor = next ? new URL(next).searchParams.get("cursor") : null;
+    if (!cursor) return { deliveries, complete: true };
+  }
+  return { deliveries, complete: false };
+}
+
+/** Ask GitHub to send one delivery again. It answers 202 and sends it later. */
+export async function redeliverAppDelivery(config: GitHubAppConfig, id: string, signal?: AbortSignal): Promise<void> {
+  if (!/^\d+$/.test(id)) throw new Error("invalid delivery id");
+  await githubFetch(`/app/hook/deliveries/${id}/attempts`, createAppJwt(config.appId, config.privateKeyPem), { method: "POST", signal });
 }
