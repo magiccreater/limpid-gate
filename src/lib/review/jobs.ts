@@ -151,7 +151,9 @@ async function reviewRevision(deps: ReviewRunnerDeps, job: ReviewJob, deadline: 
 
   const limits = reviews.limits ?? DEFAULT_REVIEW_LIMITS;
   const estimate = estimateReviewCost(diff, reviewers, reviews.prices, limits, reviews.model);
-  const day = utcDay(now());
+  // One clock reading for the budget's day and its end, so midnight passing in between can't skip a day.
+  const checkedAt = now();
+  const day = utcDay(checkedAt);
   guard();
   if (estimate > reviews.dailyCapUsd) {
     // No day's budget could ever cover it, so waiting would loop forever.
@@ -170,7 +172,7 @@ async function reviewRevision(deps: ReviewRunnerDeps, job: ReviewJob, deadline: 
   if (!reservation) {
     const at = now();
     const held = await store.budgetFreesSoon(job.installationId, day, estimate, reviews.dailyCapUsd, at);
-    const deferUntil = new Date(Math.min(nextUtcDay(at).getTime(), held ? at.getTime() + BUDGET_HOLD_RETRY_MS : Infinity));
+    const deferUntil = new Date(Math.min(nextUtcDay(checkedAt).getTime(), held ? at.getTime() + BUDGET_HOLD_RETRY_MS : Infinity));
     const retryTime = `${deferUntil.toISOString().slice(11, 16)} UTC`;
     await recordReviewersWithout(
       store,

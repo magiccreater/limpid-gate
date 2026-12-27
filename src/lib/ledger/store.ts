@@ -145,8 +145,8 @@ export interface ReviewQueue {
    */
   reserveJobBudget(job: ReviewJob, day: string, amountUsd: number, capUsd: number): Promise<string | null>;
   /**
-   * After a refused reservation: true if the amount could fit once running reviews settle (a live lease holds a
-   * reservation, or one just settled); false if the day's spend leaves no room or only a dead run holds it.
+   * After a refused reservation: true if the amount fits once running reviews (live leases) release what they
+   * reserved; false if the day's spend, plus what dead runs still hold, leaves no room for it.
    */
   budgetFreesSoon(installationId: number, day: string, amountUsd: number, capUsd: number, now: Date): Promise<boolean>;
   /** Settles that reservation with the actual cost, at most once; false if it was already settled or spent. */
@@ -455,9 +455,9 @@ export class MemoryLedgerStore implements LedgerStore {
   async budgetFreesSoon(installationId: number, day: string, amountUsd: number, capUsd: number, now: Date) {
     const key = `${installationId}:${day}`;
     const s = this.spend.get(key);
-    if (!s || s.overage || s.costUsd + amountUsd > capUsd) return false;
-    if (s.costUsd + s.reservedUsd + amountUsd <= capUsd) return true;
-    return this.reviewJobs.some((j) => j.reservation?.key === key && j.leaseUntil !== null && j.leaseUntil > now);
+    if (!s || s.overage) return false;
+    const live = this.reviewJobs.reduce((sum, j) => sum + (j.reservation?.key === key && j.leaseUntil !== null && j.leaseUntil > now ? j.reservation.usd : 0), 0);
+    return s.costUsd + Math.max(s.reservedUsd - live, 0) + amountUsd <= capUsd;
   }
 
   async settleJobSpend(jobId: number, reservationId: string, actualUsd: number, overage = false) {
