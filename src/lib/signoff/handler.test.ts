@@ -153,4 +153,15 @@ describe("sign-off (T-013b)", () => {
     expect(await (await post({ revisionId }, { reconcile: down })).json()).toMatchObject({ signed: true, published: false });
     expect(store.signoffs).toHaveLength(1);
   });
+
+  it("AC-158: a saved sign-off is reported as saved even if the refresh after it fails", async () => {
+    await decide();
+    const { revisionId } = await view();
+    const repo = (await deps.repo("acme", "demo"))!;
+    const getPull = vi.fn(repo.getPull).mockResolvedValueOnce(pull).mockRejectedValueOnce(new Error("GitHub 500"));
+    const res = await post({ revisionId }, { repo: async () => ({ ...repo, getPull }) });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ signed: true, view: { state: "updating", revisionId: null } });
+    expect(store.signoffs).toHaveLength(1);
+  });
 });
