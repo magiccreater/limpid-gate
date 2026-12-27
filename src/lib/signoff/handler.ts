@@ -115,7 +115,12 @@ async function handle(request: Request, params: { owner: string; repo: string; n
     published = false;
     log({ stage: "reconcile", revision: wanted, error: e instanceof Error ? e.message : String(e) });
   }
-  return reply(200, { signed: true, published, view: await fresh() });
+  // Never turn a saved sign-off into an error: without a fresh look, say what we know.
+  const after = await fresh().catch((e): SignoffView => {
+    log({ stage: "refresh", revision: wanted, error: e instanceof Error ? e.message : String(e) });
+    return { ...view, state: "updating", revisionId: null };
+  });
+  return reply(200, { signed: true, published, view: after });
 }
 
 async function look(deps: SignoffDeps, repo: SignoffRepo, pull: PullSnapshot, login: string): Promise<{ view: SignoffView; version: number | null; ref: PrRef | null }> {
