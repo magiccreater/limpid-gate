@@ -352,6 +352,108 @@ describe("review fixes from Codex's review of #21", () => {
     expect((await reconcile()).verdict).toBe("pass");
   });
 
+  describe("T-025: running reviews hold the budget", () => {
+    const now = new Date("2026-12-14T10:00:00Z");
+    const minutes = (n: number, from = now) => new Date(from.getTime() + n * 60_000);
+
+    /** Two PRs' jobs; the first is leased at `at` and holds a reservation too big for the second to fit beside. */
+    async function held(at = now) {
+      const s = boundSetup(REVIEWERS);
+      const other = await s.store.syncRevision({
+        githubInstallationId: ref.githubInstallationId, accountLogin: ref.owner, githubRepoId: 99, fullName: `${ref.owner}/${ref.repo}`,
+        prNumber: 2, headSha: "d".repeat(40), baseSha: BASE, policyVersion: "sha256:" + "e".repeat(64),
+      });
+      await s.store.enqueueReview(other.revisionId);
+      const [holder] = await s.store.takeReviewJobs(at, new Date(at.getTime() + 120_000), 1);
+      const estimate = estimateReviewCost(V3, REVIEWERS, prices);
+      const day = at.toISOString().slice(0, 10);
+      const reservation = (await s.store.reserveJobBudget(holder, day, 1 - estimate / 2, 1))!;
+      await s.reconcile();
+      const waiting = s.store.reviewJobs.find((j) => j.id !== holder.id)!;
+      return { ...s, holder, reservation, waiting, day };
+    }
+
+    it("AC-001: the job retries in minutes without using an attempt, says why, and passes once they settle", async () => {
+      const { store, reconcile, review, config, holder, reservation, waiting } = await held();
+      const finish = vi.spyOn(store, "finishAttempt");
+      expect((await review(config, { now: () => now })).deferred).toEqual([waiting.id]);
+      expect(waiting).toMatchObject({ status: "pending", attempts: 0, nextAttemptAt: minutes(2), lastError: "running reviews hold the daily review budget" });
+      expect(JSON.stringify(finish.mock.calls)).toContain("It can run again from 10:02 UTC");
+      expect((config.model as ReturnType<typeof passingModel>).calls).toBe(0);
+      expect((await reconcile()).verdict).not.toBe("pass");
+
+      await store.settleJobSpend(holder.id, reservation, 0.003);
+      await store.finishReviewJob(holder, 1, "done");
+      expect((await review(config, { now: () => minutes(2) })).reviewed).toEqual([waiting.id]);
+      expect((await reconcile()).verdict).toBe("pass");
+    });
+
+    it("AC-002: a job stopped by a dead run's reservation waits for the next UTC day", async () => {
+      const { store, review, config, waiting, holder } = await held();
+      // The holder died: its lease is over, and no other run has taken its job yet.
+      const dead = store.reviewJobs.find((j) => j.id === holder.id)!;
+      dead.leaseUntil = now;
+      dead.nextAttemptAt = minutes(60);
+      expect((await review(config, { now: () => now })).deferred).toEqual([waiting.id]);
+      expect(waiting).toMatchObject({ attempts: 0, nextAttemptAt: new Date("2026-12-15T00:00:00Z"), lastError: "daily review budget reached" });
+    });
+
+    it.each([
+      { dead: 0.8, live: 0.05, amount: 0.3, soon: false }, // the live run settling can't make room
+      { dead: 0.8, live: 0, amount: 0.3, soon: false },
+      { dead: 0.4, live: 0.5, amount: 0.3, soon: true },
+    ])("AC-005: only what live runs hold counts as freeing up (dead $dead, live $live, needs $amount: $soon)", async ({ dead, live, amount, soon }) => {
+      const store = new MemoryLedgerStore();
+      const day = "2026-12-14";
+      const reserve = async (prNumber: number, usd: number, leaseUntil: Date) => {
+        const { revisionId } = await store.syncRevision({
+          githubInstallationId: 42, accountLogin: "acme", githubRepoId: 99, fullName: "acme/demo",
+          prNumber, headSha: String(prNumber).repeat(40), baseSha: BASE, policyVersion: "sha256:" + "e".repeat(64),
+        });
+        await store.enqueueReview(revisionId);
+        const [job] = await store.takeReviewJobs(new Date(now.getTime() - 60_000), leaseUntil, 1);
+        expect(await store.reserveJobBudget(job, day, usd, 1)).toEqual(expect.any(String));
+        return job.installationId;
+      };
+      const installation = await reserve(1, dead, now);
+      await reserve(2, live, minutes(1));
+      expect(await store.reserveReviewBudget(installation, day, amount, 1)).toBe(false);
+      expect(await store.budgetFreesSoon(installation, day, amount, 1, now)).toBe(soon);
+    });
+
+    it("AC-003: spend that leaves no room, or an overage, still waits for the next UTC day", async () => {
+      const { store, review, config, holder, reservation, waiting, day } = await held();
+      await store.settleJobSpend(holder.id, reservation, 0.99999);
+      await review(config, { now: () => now, limit: 1 });
+      expect(waiting).toMatchObject({ nextAttemptAt: new Date("2026-12-15T00:00:00Z"), lastError: "daily review budget reached" });
+      const spend = store.spend.get(`${holder.installationId}:${day}`)!;
+      Object.assign(spend, { costUsd: 0, overage: true });
+      expect(await store.budgetFreesSoon(holder.installationId, day, 0.1, 1, now)).toBe(false);
+    });
+
+    it("AC-006: midnight passing during the refusal doesn't skip the new day", async () => {
+      const before = new Date("2026-12-14T23:59:59.900Z");
+      const { store, review, config, holder, reservation, waiting } = await held(before);
+      await store.settleJobSpend(holder.id, reservation, 0.99999);
+      let clock = before;
+      const reserve = store.reserveJobBudget.bind(store);
+      store.reserveJobBudget = async (...args) => {
+        const result = await reserve(...args);
+        clock = new Date("2026-12-15T00:00:00.100Z");
+        return result;
+      };
+      await review(config, { now: () => clock, limit: 1 });
+      expect(waiting.nextAttemptAt).toEqual(new Date("2026-12-15T00:00:00Z"));
+    });
+
+    it("AC-004: just before midnight UTC the retry is midnight, when a new budget starts", async () => {
+      const late = new Date("2026-12-14T23:59:00Z");
+      const { review, config, waiting } = await held(late);
+      await review(config, { now: () => late });
+      expect(waiting.nextAttemptAt).toEqual(new Date("2026-12-15T00:00:00Z"));
+    });
+  });
+
   it("test_ac_116: a review that can never fit the daily cap records why and is not retried forever", async () => {
     const { store, reconcile, review } = boundSetup(REVIEWERS, { dailyCapUsd: 0.000001 });
     await reconcile();

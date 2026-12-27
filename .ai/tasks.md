@@ -6,6 +6,8 @@ Owners follow the table in `AGENTS.md`. Exit checks come from the plan's schedul
 
 ## In progress
 
+- [ ] T-025 · Retry in minutes when only running reviews hold the review budget · `src/lib/review/`, `migrations/` · Claude · since 2026-12-27 · In review on `claude/budget-defer`. Follow-up to finding 1 on #23.
+
 - [ ] T-011 · Dashboard: PR timeline and evidence ledger · `src/app/` · Codex · In review on codex/dashboard. Read-only sign-off until T-013.
 
 - [ ] T-024 · Validate non-finite tax rates and simplify credential handling on a new demo revision · Codex · Pushed codex/v4 at 6d3646e without opening a paid review. Gemini reviewed. Claude review pending.

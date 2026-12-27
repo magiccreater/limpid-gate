@@ -144,6 +144,11 @@ export interface ReviewQueue {
    * or null over the cap. A reservation the job still holds (its last run died) is counted as spent first.
    */
   reserveJobBudget(job: ReviewJob, day: string, amountUsd: number, capUsd: number): Promise<string | null>;
+  /**
+   * After a refused reservation: true if the amount fits once running reviews (live leases) release what they
+   * reserved; false if the day's spend, plus what dead runs still hold, leaves no room for it.
+   */
+  budgetFreesSoon(installationId: number, day: string, amountUsd: number, capUsd: number, now: Date): Promise<boolean>;
   /** Settles that reservation with the actual cost, at most once; false if it was already settled or spent. */
   settleJobSpend(jobId: number, reservationId: string, actualUsd: number, overage?: boolean): Promise<boolean>;
 }
@@ -445,6 +450,14 @@ export class MemoryLedgerStore implements LedgerStore {
     if (!(await this.reserveReviewBudget(job.installationId, day, amountUsd, capUsd))) return null;
     j.reservation = { id: randomUUID(), usd: amountUsd, key };
     return j.reservation.id;
+  }
+
+  async budgetFreesSoon(installationId: number, day: string, amountUsd: number, capUsd: number, now: Date) {
+    const key = `${installationId}:${day}`;
+    const s = this.spend.get(key);
+    if (!s || s.overage) return false;
+    const live = this.reviewJobs.reduce((sum, j) => sum + (j.reservation?.key === key && j.leaseUntil !== null && j.leaseUntil > now ? j.reservation.usd : 0), 0);
+    return s.costUsd + Math.max(s.reservedUsd - live, 0) + amountUsd <= capUsd;
   }
 
   async settleJobSpend(jobId: number, reservationId: string, actualUsd: number, overage = false) {
@@ -784,6 +797,12 @@ export class PostgresLedgerStore implements LedgerStore {
     const { data, error } = await this.db.rpc("limpid_reserve_review_job", { p_job: job.id, p_token: job.leaseToken, p_day: day, p_amount: amountUsd, p_cap: capUsd });
     check(error, "reserve review job budget");
     return typeof data === "string" && data ? data : null;
+  }
+
+  async budgetFreesSoon(installationId: number, day: string, amountUsd: number, capUsd: number, now: Date) {
+    const { data, error } = await this.db.rpc("limpid_review_budget_frees_soon", { p_installation: installationId, p_day: day, p_amount: amountUsd, p_cap: capUsd, p_now: now.toISOString() });
+    check(error, "check review budget");
+    return data === true;
   }
 
   async settleJobSpend(jobId: number, reservationId: string, actualUsd: number, overage = false) {

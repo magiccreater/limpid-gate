@@ -93,6 +93,7 @@ describe.skipIf(!RUN)("T-008b review queue and budget (local stack)", () => {
     for (const [fn, args] of [
       ["limpid_reserve_review_job", { p_job: 1, p_token: "00000000-0000-0000-0000-000000000000", p_day: "2026-12-14", p_amount: 0, p_cap: 1 }],
       ["limpid_settle_review_job", { p_job: 1, p_reservation: "00000000-0000-0000-0000-000000000000", p_actual: 0 }],
+      ["limpid_review_budget_frees_soon", { p_installation: 1, p_day: "2026-12-14", p_amount: 0, p_cap: 1, p_now: new Date().toISOString() }],
     ] as [string, Record<string, unknown>][]) {
       expect(`${fn}: ${(await anon.rpc(fn, args)).error?.code}`).toBe(`${fn}: 42501`);
     }
@@ -105,6 +106,8 @@ describe.skipIf(!RUN)("T-008b review queue and budget (local stack)", () => {
     await expect(store.reserveJobBudget({ ...job, leaseToken: "00000000-0000-0000-0000-000000000000" }, day, 0.1, 1)).rejects.toThrow();
     const dead = await store.reserveJobBudget(job, day, 0.4, 1); // ...then this run dies
     expect(dead).toEqual(expect.any(String));
+    expect(await store.budgetFreesSoon(job.installationId, day, 0.9, 1, t0)).toBe(true); // T-025: its lease is live...
+    expect(await store.budgetFreesSoon(job.installationId, day, 0.9, 1, new Date(t0.getTime() + 1_000))).toBe(false); // ...then it isn't
 
     const t1 = new Date(t0.getTime() + 5_000);
     const [again] = (await store.takeReviewJobs(t1, new Date(t1.getTime() + 120_000), 1000)).filter((j) => j.id === id);
