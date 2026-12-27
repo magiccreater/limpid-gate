@@ -175,6 +175,23 @@ describe("review jobs (T-008b)", () => {
     expect((await store.snapshot(store.revisions[0].id)).evidence.filter((e) => e.kind !== "ci_check")).toEqual([]);
   });
 
+  it("T-023 AC-006: logs one event per job with its outcome, and never the diff", async () => {
+    const { store, gh, config, reconcile } = setup();
+    await reconcile();
+    const events: Record<string, unknown>[] = [];
+    const deps = { store, github: async () => gh, reviews: config, log: (e: Record<string, unknown>) => events.push(e) };
+    gh.diff = new Error("GitHub GET /compare failed: 502");
+    await runReviewJobs(deps);
+    gh.diff = V2;
+    await runReviewJobs({ ...deps }, { now: () => new Date(Date.now() + 60_000) });
+    expect(events).toMatchObject([
+      { job: store.reviewJobs[0].id, pr: 1, outcome: "retry", attempts: 1, error: "GitHub GET /compare failed: 502", retryAt: expect.any(String) },
+      { job: store.reviewJobs[0].id, pr: 1, outcome: "reviewed", attempts: 2 },
+    ]);
+    const text = JSON.stringify(events);
+    for (const line of V2.split("\n").filter((l) => /^\+[^+]/.test(l) && l.trim().length > 12)) expect(text).not.toContain(line.slice(1).trim());
+  });
+
   it("test_ac_108: a GitHub failure retries with backoff and the job is dead after the last attempt", async () => {
     const { store, gh, reconcile, review } = setup();
     gh.diff = new Error("GitHub GET /compare failed: 502");

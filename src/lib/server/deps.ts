@@ -5,7 +5,8 @@
  */
 import { createClient } from "@aws-amplifygen3/backend-client-js";
 import { fromNodeProviderChain } from "@aws-sdk/credential-providers";
-import { compareDiff, getPull, installationToken, listCheckRuns, openPullsForCommit, publishGateCheck, readAppConfig } from "../github/app";
+import { compareDiff, getPull, installationToken, listAppDeliveries, listCheckRuns, openPullsForCommit, publishGateCheck, readAppConfig, redeliverAppDelivery } from "../github/app";
+import type { DeliveryApi } from "../github/redeliver";
 import type { RepoGitHub, WebhookDeps } from "../github/webhook-handler";
 import { parseTrustedChecks } from "../gate/spike";
 import { PostgresLedgerStore } from "../ledger/store";
@@ -103,6 +104,15 @@ function repoGitHub(token: string, owner: string, repo: string): RepoGitHub {
         summary: verdict.summary,
       }, signal);
     },
+  };
+}
+
+/** The App's own webhook deliveries. */
+export function deliveryApi(): DeliveryApi {
+  const config = readAppConfig();
+  return {
+    list: (since, signal) => listAppDeliveries(config, since, signal),
+    redeliver: (id, signal) => redeliverAppDelivery(config, id, signal),
   };
 }
 

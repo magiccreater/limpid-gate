@@ -23,9 +23,29 @@
 11. The same webhook delivered twice is processed only once.
 12. The public "try it" mode can't write check runs and stops at the budget cap.
 
-Covered so far by the stateless spike (`src/lib/gate/*.test.ts`): 2, 3 and 5 against GitHub's check runs only. Each must be re-proved against the ledger.
-Covered by the ledger schema (`src/lib/ledger/ledger.integration.test.ts`, local stack, `LIMPID_DB_TESTS=1`): 1 (forged browser writes denied) and the database side of 11 (a delivery id is recorded once).
+### Where each one is proved (2026-12-27)
 
-Covered by the gate ledger (T-007): 2, 3, 4, 5 and 10. The pure rules are in `src/lib/gate/evaluate.test.ts` and reconcile over the ledger in `src/lib/gate/ledger-decider.test.ts`. Postgres attempt numbering, late CI runs and decisions are in `src/lib/ledger/gate.integration.test.ts`.
+"CI" means it runs on every pull request. "Local stack" means it needs `aws amplifygen3 local run`, so CI skips it.
+
+| # | Proof | Runs in |
+|---|---|---|
+| 1 | `src/lib/ledger/ledger.integration.test.ts` test_ac_001, test_ac_002 | Local stack |
+| 2 | `src/lib/gate/evaluate.test.ts` test_ac_001; `ledger-decider.test.ts` test_ac_001; `gate.integration.test.ts` test_ac_001_ac_005 | CI; local stack |
+| 3 | `evaluate.test.ts` and `ledger-decider.test.ts` test_ac_002 | CI |
+| 4 | `evaluate.test.ts` and `ledger-decider.test.ts` test_ac_003 | CI |
+| 5 | `evaluate.test.ts` and `ledger-decider.test.ts` test_ac_004 | CI |
+| 6 | `author-quorum.test.ts` AC-092; `src/lib/models/registry.test.ts` "same model behind all supported cross-region prefixes" | CI |
+| 7 | `author-quorum.test.ts` AC-092 | CI |
+| 8 | `src/lib/review/review.test.ts` test_ac_001, test_ac_002; `completion.test.ts` | CI |
+| 9 | `review.test.ts` test_ac_004 (both reviewers obey the injection; the scan still blocks) | CI, with fake models |
+| 10 | `policy.test.ts`, `evaluate.test.ts` and `ledger-decider.test.ts` test_ac_005 | CI, for configured policy |
+| 11 | `src/lib/github/webhook-handler.test.ts` test_ac_001; `ledger.integration.test.ts` test_ac_007 | CI; local stack |
+| 12 | `src/lib/dashboard/replay.test.ts` AC-123; `scripts/check-replay.mjs` (run by hand) | CI, partly |
+
+Still open before release:
+- **1:** not in CI.
+- **9:** re-run against live models once Bedrock access is back.
+- **10:** covers policy changes from configuration. `.limpid.yml` isn't loaded yet (T-013).
+- **12:** the public mode is a replay that calls no model and writes nothing, so there is no budget to stop at.
 
 Run the database tests: start the stack with `aws amplifygen3 local run`, then `LIMPID_DB_TESTS=1 LIMPID_BACKEND_URL=http://localhost:3001 npx vitest run src/lib/ledger` (the URL is `local.endpoint` in `amplify.local.json`).
