@@ -128,7 +128,15 @@ describe("signoff-client (T-013 screens)", () => {
     const netFailFetch = vi.fn(async () => { throw new Error("offline"); });
     expect(await submitSignoff("acme", "demo", "7", 42, netFailFetch as unknown as typeof fetch)).toMatchObject({
       kind: "unavailable",
+      message: expect.stringMatching(/may or may not have been saved/i),
     });
     expect(netFailFetch).toHaveBeenCalledTimes(1);
+
+    const serverFailFetch = vi.fn(async () => Response.json({ error: "unavailable" }, { status: 502 }));
+    expect(await submitSignoff("acme", "demo", "7", 42, serverFailFetch as unknown as typeof fetch)).toMatchObject({
+      kind: "unavailable",
+      message: expect.stringMatching(/may or may not have been saved/i),
+    });
+    expect(serverFailFetch).toHaveBeenCalledTimes(1);
   });
 });

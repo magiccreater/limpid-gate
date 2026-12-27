@@ -188,8 +188,10 @@ nav button > span:last-child {
   margin-left: var(--rail);
 }
 header {
-  height: 64px;
-  padding: 0 clamp(22px, 4vw, 64px);
+  min-height: 64px;
+  height: auto;
+  padding: 10px clamp(22px, 4vw, 64px);
+  flex-wrap: wrap;
   border-bottom: 1px solid var(--line);
   background: #fff;
   font-weight: 550;
@@ -625,7 +627,7 @@ footer {
     padding: 20px 15px 32px;
   }
   header {
-    padding: 0 15px;
+    padding: 10px 15px;
     gap: 8px;
   }
   .crumb {

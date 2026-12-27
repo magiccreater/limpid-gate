@@ -46,7 +46,7 @@ export default function InstallPage() {
           </p>
         </div>
 
-        <p className={styles.notice} role="status">
+        <p className={styles.notice}>
           <strong>Private app for now:</strong> Limpid Gate is currently a private GitHub App, so only its owner can
           install it. To test it on your own repository, register your own GitHub App using the setup steps in the
           repository README.

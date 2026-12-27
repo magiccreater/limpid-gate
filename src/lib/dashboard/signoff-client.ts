@@ -39,6 +39,7 @@ function isSignoffView(value: unknown): value is SignoffView {
 }
 
 const DEFAULT_UNAVAILABLE = "Couldn't check this pull request. Try again.";
+const DEFAULT_SUBMIT_UNAVAILABLE = "Your sign-off may or may not have been saved. Refresh this page before trying again.";
 const DEFAULT_NOT_FOUND = "No such pull request, Limpid Gate isn't installed there, or your GitHub account can't write to it.";
 
 export async function loadSignoff(
@@ -95,7 +96,7 @@ export async function submitSignoff(
       body: JSON.stringify({ revisionId }),
     });
   } catch {
-    return { kind: "unavailable", message: "Could not reach the server to record your sign-off. Reload before trying again." };
+    return { kind: "unavailable", message: DEFAULT_SUBMIT_UNAVAILABLE };
   }
 
   const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
@@ -131,5 +132,5 @@ export async function submitSignoff(
   if (response.status === 400) {
     return { kind: "bad_request", message: typeof body?.message === "string" ? body.message : "The revision could not be verified. Reload and try again." };
   }
-  return { kind: "unavailable", message: typeof body?.message === "string" ? body.message : DEFAULT_UNAVAILABLE };
+  return { kind: "unavailable", message: DEFAULT_SUBMIT_UNAVAILABLE };
 }

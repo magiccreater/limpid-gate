@@ -8,11 +8,14 @@
 .topbar {
   background: #111e30;
   color: #d6dfeb;
+  height: auto;
+  min-height: 64px;
+  border-bottom: none;
   padding: 12px 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px 16px;
   flex-wrap: wrap;
 }
 
@@ -61,7 +64,7 @@
   gap: 6px;
   font-size: 13px;
   color: #e6eef7;
-  max-width: 220px;
+  max-width: 160px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -82,6 +85,7 @@
   color: white;
   font-size: 13px;
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .authBtnLight {
@@ -346,6 +350,12 @@
 .muted {
   font-size: 13px;
   color: var(--sub);
+}
+
+@media (max-width: 640px) {
+  .authUser {
+    display: none;
+  }
 }
 
 @media (max-width: 480px) {

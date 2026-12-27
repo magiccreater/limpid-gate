@@ -33,7 +33,7 @@ const STATE_COPY: Record<SignoffState, { badge: string; tone: "pass" | "ready" |
     badge: "Ready to sign off",
     tone: "ready",
     title: "Ready for human sign-off",
-    subtitle: "All required checks and independent model reviews passed for this exact revision. Sign off to turn the gate green.",
+    subtitle: "Everything else this repository requires has passed for this exact revision. Sign off to turn the gate green.",
   },
   signed: {
     badge: "Signed off",
@@ -42,10 +42,10 @@ const STATE_COPY: Record<SignoffState, { badge: string; tone: "pass" | "ready" |
     subtitle: "A repository writer has signed off on this exact revision. Any new push or policy change will require fresh evidence and sign-off.",
   },
   waiting: {
-    badge: "Waiting",
+    badge: "Not ready",
     tone: "warn",
-    title: "Waiting for required evidence",
-    subtitle: "Human sign-off opens only after every other required check passes for this revision.",
+    title: "Not ready for sign-off",
+    subtitle: "Human sign-off opens only when all other required checks pass and the pull request is eligible.",
   },
   updating: {
     badge: "Updating",

@@ -5,8 +5,10 @@ import { useRouter } from "next/navigation";
 import {
   authErrorMessage,
   browserBackend,
+  consumeReturnPath,
   RETURN_TO_STORAGE_KEY,
   safeReturnPath,
+  saveReturnPath,
   sessionUserLabel,
   type BrowserSessionUser,
 } from "../lib/dashboard/auth";
@@ -35,7 +37,7 @@ export async function startGitHubSignIn(returnTo: string): Promise<string | null
   if (!client) return "Sign-in is not configured in this environment.";
   const safePath = safeReturnPath(returnTo);
   try {
-    window.sessionStorage.setItem(RETURN_TO_STORAGE_KEY, safePath);
+    saveReturnPath(window.sessionStorage, safePath);
   } catch {
     // Private browsing or storage blocked: callbackURL still carries the return path.
   }
@@ -82,18 +84,12 @@ export function AuthBar({ returnTo, tone = "dark", hideWhenUnconfigured = false,
         const user = data?.session?.user ?? null;
         if (user) {
           setState({ kind: "signed_in", user });
-          // If an OAuth redirect returned to `/` with a saved same-origin PR path, send the person back there.
-          if (window.location.pathname === "/") {
-            try {
-              const saved = window.sessionStorage.getItem(RETURN_TO_STORAGE_KEY);
-              if (saved) {
-                window.sessionStorage.removeItem(RETURN_TO_STORAGE_KEY);
-                const next = safeReturnPath(saved);
-                if (next !== "/") router.replace(next);
-              }
-            } catch {
-              // Ignore storage read errors.
-            }
+          // Clear the saved return path on any page once signed in; redirect only if we landed on `/`.
+          try {
+            const next = consumeReturnPath(window.sessionStorage, window.location.pathname);
+            if (next) router.replace(next);
+          } catch {
+            // Ignore storage read errors.
           }
         } else {
           setState({ kind: "signed_out" });

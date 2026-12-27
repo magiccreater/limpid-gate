@@ -1,6 +1,13 @@
 import { createClient } from "@aws-amplifygen3/backend-client-js";
 
 export const RETURN_TO_STORAGE_KEY = "limpid:auth:returnTo";
+export const RETURN_TO_TTL_MS = 10 * 60_000;
+
+export interface ReturnStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
 
 export interface AuthEnvConfig {
   url: string;
@@ -28,6 +35,38 @@ export function safeReturnPath(raw: string | null | undefined): string {
     return `${parsed.pathname}${parsed.search}${parsed.hash}`;
   } catch {
     return "/";
+  }
+}
+
+/** Save a same-origin return path with a timestamp so stale/cancelled sign-ins expire after 10 minutes. */
+export function saveReturnPath(storage: ReturnStorage, rawPath: string, now: () => number = Date.now): void {
+  const path = safeReturnPath(rawPath);
+  storage.setItem(RETURN_TO_STORAGE_KEY, JSON.stringify({ path, savedAt: now() }));
+}
+
+/**
+ * Clear any saved return path as soon as a signed-in session is observed on any page.
+ * Returns the saved path only when currently on `/` and the entry is within `RETURN_TO_TTL_MS`.
+ */
+export function consumeReturnPath(
+  storage: ReturnStorage,
+  currentPathname: string,
+  now: () => number = Date.now,
+): string | null {
+  const raw = storage.getItem(RETURN_TO_STORAGE_KEY);
+  storage.removeItem(RETURN_TO_STORAGE_KEY);
+  if (!raw || currentPathname !== "/") return null;
+  try {
+    const parsed = JSON.parse(raw) as { path?: unknown; savedAt?: unknown };
+    if (typeof parsed.path !== "string" || typeof parsed.savedAt !== "number" || !Number.isFinite(parsed.savedAt)) {
+      return null;
+    }
+    const age = now() - parsed.savedAt;
+    if (age < 0 || age > RETURN_TO_TTL_MS) return null;
+    const next = safeReturnPath(parsed.path);
+    return next === "/" ? null : next;
+  } catch {
+    return null;
   }
 }
 
