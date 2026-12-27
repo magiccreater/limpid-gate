@@ -127,7 +127,31 @@ GitHub doesn't resend a failed webhook on its own. The `Recover` workflow (`.git
 
 On the repository you protect, require the `limpid/gate` status check **from your Limpid App only**, and require branches to be up to date. `scripts/t004/apply-ruleset.mjs` sets this ruleset on the demo repo, with no bypass actors, so admins are blocked too.
 
-### 7. Deploy (maintainers)
+### 7. Set the rules for a repository (`.limpid.yml`)
+
+Commit this file to the **base branch** of the repository you protect. Every key except `version` is optional.
+
+```yaml
+version: 1
+# GitHub Actions check names that must pass. Replaces LIMPID_TRUSTED_CHECKS for this repository.
+required_ci_checks: [test, lint]
+# Who writes the code: human, anthropic, amazon-nova, openai, mistral, deepseek, qwen, moonshot, meta-llama, google or xai.
+# That family's reviews don't count. Without it, a gate with model reviews stays pending.
+author: anthropic
+model_reviews:
+  min_distinct_families: 2   # 2 to 5
+scans:
+  risky_patterns: block      # or warn (the default)
+human_signoff: false         # true keeps the gate pending until sign-off ships (T-013)
+```
+
+- The gate reads the file from the tip of the base branch, so a pull request can't change its own rules. Protect that branch.
+- Apart from the CI checks and the author, the file can only make the rules stricter. The secret scan can't be turned off.
+- Any change to the rules makes earlier evidence stale. An open pull request picks up the change at its next push or check run.
+- A file with an unknown key or value fails the gate and says why.
+- `author` is what your maintainers declare. Limpid Gate doesn't verify it.
+
+### 8. Deploy (maintainers)
 
 ```bash
 aws amplifygen3 deploy          # deploys to the preview environment

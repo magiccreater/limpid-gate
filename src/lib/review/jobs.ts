@@ -14,7 +14,7 @@
  * running reviews hold the money, or the next UTC day if it is spent.
  */
 import { backoffMs, beforeDeadline, JobDeadlineError, MAX_ATTEMPTS, PUBLISH_MARGIN_MS } from "../gate/jobs";
-import { trustedAuthor } from "../gate/authorship";
+import { resolveAuthor } from "../gate/authorship";
 import type { GateGitHub } from "../gate/reconcile";
 import { modelFamilyOf } from "../models/registry";
 import type { LedgerStore, ReviewJob } from "../ledger/store";
@@ -140,7 +140,7 @@ async function reviewRevision(deps: ReviewRunnerDeps, job: ReviewJob, deadline: 
     if (!gh.getPull) throw new Error("cannot verify review authorship without a pull snapshot");
     const pull = await gh.getPull(job.prNumber, signal);
     if (pull.state !== "open" || pull.number !== job.prNumber || pull.baseSha !== job.baseSha || pull.headSha !== job.headSha) return "reviewed";
-    const family = trustedAuthor(pull);
+    const family = resolveAuthor(pull);
     if (!family) return "reviewed";
     reviewers = reviewers.filter(r => r.family !== family && modelFamilyOf(r.modelId) === r.family);
     if (new Set(reviewers.map(r => r.family)).size < 2) return "reviewed";

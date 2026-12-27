@@ -6,10 +6,10 @@
  * (adversarial test 10). The version is the sha256 of the policy's canonical
  * JSON: key order and check order don't change it, any real change does.
  *
- * Until `.limpid.yml` loading lands (T-013), the policy comes from
- * configuration: LIMPID_TRUSTED_CHECKS lists the required CI checks, and the
- * scan, model-review and sign-off rules stay off until T-008, T-009 and T-011
- * produce that evidence (sign-off on with no way to sign would block every PR).
+ * The server's policy comes from configuration: LIMPID_TRUSTED_CHECKS lists the
+ * default required CI checks, and the scan and model-review rules turn on with
+ * the configured reviewers. `.limpid.yml` on the base branch is merged in per
+ * pull request (gate/repo-policy.ts, gate/authorship.ts).
  */
 import { createHash } from "node:crypto";
 import type { GatePolicy } from "../contracts";

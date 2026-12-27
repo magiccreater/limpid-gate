@@ -100,7 +100,7 @@ export const evaluateGate: EvaluateGate = ({ policy, evidence, signedOff }): Gat
   const independent = policy.authorFamily !== undefined;
   const minimum = independent ? Math.max(2, policy.minModelFamilies) : policy.minModelFamilies;
   if (minimum > 0) {
-    if (policy.authorFamily === null) waiting.push("Authorship unverified: no trusted author record for this repository, base and head.");
+    if (policy.authorFamily === null) waiting.push("Authorship unverified: no trusted author record for this commit, and `.limpid.yml` on the base branch doesn't name an author.");
     if (policy.authorFamily) notes.push(`Reviews from the author family (${policy.authorFamily}) do not count toward the quorum.`);
     // With configured reviewers, a review by any other model (e.g. one since replaced) doesn't count.
     const allowed = policy.reviewerModels && policy.reviewerModels.length > 0 ? new Set(policy.reviewerModels) : null;

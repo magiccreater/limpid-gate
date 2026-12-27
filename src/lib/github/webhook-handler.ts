@@ -22,6 +22,7 @@ import { ledgerDecider } from "../gate/ledger-decider";
 import { policyFromConfig } from "../gate/policy";
 import type { GatePolicy } from "../contracts";
 import type { ReviewConfig } from "../review/jobs";
+import { GITHUB_ACTIONS_APP_ID } from "../gate/repo-policy";
 import { isTrusted, type TrustedCheck } from "../gate/spike";
 import { verifyWebhookSignature } from "./signature";
 
@@ -102,7 +103,9 @@ async function affectedPrs(
     if (!run) return { ignored: "no check_run" };
     // On "rerequested", GitHub usually still lists the previous run as completed until
     // the new run's "created" event arrives; we reconcile on all three, "created" flips it.
-    if (!payload.action || !CHECK_ACTIONS.includes(payload.action) || !isTrusted({ name: run.name, producerAppId: run.app?.id ?? null }, deps.trusted)) {
+    // `.limpid.yml` can require any GitHub Actions check, so every Actions run may matter. The policy decides later.
+    const relevant = run.app?.id === GITHUB_ACTIONS_APP_ID || isTrusted({ name: run.name, producerAppId: run.app?.id ?? null }, deps.trusted);
+    if (!payload.action || !CHECK_ACTIONS.includes(payload.action) || !relevant) {
       return { ignored: "not a trusted check event" };
     }
     let numbers = (run.pull_requests ?? []).map((p) => p.number);

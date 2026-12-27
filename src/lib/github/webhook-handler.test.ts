@@ -102,6 +102,18 @@ const ciCompleted = (sha: string) => ({
 const later = () => new Date(Date.now() + 10 * 60_000);
 
 describe("handleWebhook (T-006)", () => {
+  it("AC-141: a GitHub Actions check only the policy file requires still triggers a reconcile; another app's doesn't", async () => {
+    const { gh, deps } = setup();
+    deps.trusted = [];
+    gh.pull.repoPolicy = { kind: "ok", policy: { requiredCiChecks: ["test"] } };
+    gh.runs.push({ id: gh.nextId++, name: "test", headSha: A, status: "completed", conclusion: "success", producerAppId: CI });
+    const event = { ...ciCompleted(A), check_run: { ...ciCompleted(A).check_run, name: "test" } };
+    const other = { ...event, check_run: { ...event.check_run, app: { id: 4242 } } };
+    expect(await (await handleWebhook(delivery("p-0", "check_run", other), deps)).json()).toMatchObject({ ignored: "not a trusted check event" });
+    expect((await handleWebhook(delivery("p-1", "check_run", event), deps)).status).toBe(200);
+    expect(gh.published.map((p) => p.verdict)).toEqual(["pass"]);
+  });
+
   it("test_ac_001: the same delivery twice is processed once (adversarial test 11)", async () => {
     const { store, gh, deps } = setup();
     gh.addCi(A, "success");
