@@ -163,9 +163,12 @@ export function AuthBar({ returnTo, tone = "dark", hideWhenUnconfigured = false,
       )}
       {state.kind === "signed_in" && (
         <>
-          <span className={`${styles.authUser} ${light ? styles.authUserLight : ""}`}>
+          <span
+            className={`${styles.authUser} ${light ? styles.authUserLight : ""}`}
+            title={sessionUserLabel(state.user)}
+          >
             <Icon name="user" size={14} />
-            {sessionUserLabel(state.user)}
+            <span className={styles.authUserName}>{sessionUserLabel(state.user)}</span>
           </span>
           <button
             type="button"

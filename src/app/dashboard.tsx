@@ -323,26 +323,35 @@ export function DashboardView({ data }: { data: Dashboard }) {
               {v}
             </button>
           ))}
-          <Link href="/install" className="repo" style={{ marginTop: 4 }}>
-            <Icon name="lock" size={16} />
+          <Link href="/install">
+            <Icon name="lock" />
             Install on your repo
           </Link>
         </nav>
         <nav aria-label="Pull requests">
           <small>Recent pull requests</small>
           {pulls.map((p) => (
-            <button
-              key={p.number}
-              aria-pressed={p === pull && view !== "Review costs" && view !== "Replay"}
-              onClick={() => {
-                setNumber(p.number);
-                navigate("Pull requests");
-              }}
-            >
-              <Mark status={p.revisions[0].decision} />
-              {p.branch}
-              <span>#{p.number}</span>
-            </button>
+            <div className="prRow" key={p.number}>
+              <button
+                aria-pressed={p === pull && view !== "Review costs" && view !== "Replay"}
+                onClick={() => {
+                  setNumber(p.number);
+                  navigate("Pull requests");
+                }}
+              >
+                <Mark status={p.revisions[0].decision} />
+                {p.branch}
+                <span>#{p.number}</span>
+              </button>
+              <Link
+                className="prSignoff"
+                href={`/pr/${repository}/${p.number}`}
+                aria-label={`Sign off on PR #${p.number}`}
+                title={`Sign off on PR #${p.number}`}
+              >
+                <Icon name="check" size={14} />
+              </Link>
+            </div>
           ))}
         </nav>
         {data.source === "ledger" && (
@@ -449,9 +458,14 @@ export function DashboardView({ data }: { data: Dashboard }) {
                         </a>
                       </div>
                     </div>
-                    <a className="github" href={github + "/pull/" + pull.number} target="_blank" rel="noreferrer">
-                      View on GitHub <Icon name="external" size={15} />
-                    </a>
+                    <div className="titleActions">
+                      <Link className="github signoffLink" href={`/pr/${repository}/${pull.number}`}>
+                        Sign off <Icon name="check" size={15} />
+                      </Link>
+                      <a className="github" href={github + "/pull/" + pull.number} target="_blank" rel="noreferrer">
+                        View on GitHub <Icon name="external" size={15} />
+                      </a>
+                    </div>
                   </div>
                   {view === "Pull requests" && (
                     <>
