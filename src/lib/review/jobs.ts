@@ -49,6 +49,8 @@ export interface ReviewRunnerDeps {
   store: LedgerStore;
   github(githubInstallationId: number, owner: string, repo: string, signal?: AbortSignal): Promise<Partial<Pick<GateGitHub, "getPull">> & { compareDiff?(base: string, head: string, signal?: AbortSignal): Promise<string | null> }>;
   reviews: ReviewConfig;
+  /** One structured event per job. Never a diff, a prompt or a model's reply. */
+  log?: (event: Record<string, unknown>) => void;
 }
 
 export interface ReviewRunResult {
@@ -225,7 +227,10 @@ export async function runReviewJobs(deps: ReviewRunnerDeps, options: { now?: () 
   const jobs = await deps.store.takeReviewJobs(start, new Date(start.getTime() + REVIEW_LEASE_MS), options.limit ?? 1);
   const result: ReviewRunResult = { reviewed: [], skipped: [], retried: [], dead: [], lost: [], deferred: [] };
 
+  const log = deps.log ?? ((e) => console.log(JSON.stringify({ source: "review-jobs", ...e })));
+
   for (const job of jobs) {
+    const startedAt = now().getTime();
     const deadline = Math.min(runDeadline, job.leaseUntil.getTime() - PUBLISH_MARGIN_MS);
     const remaining = deadline - now().getTime();
     if (remaining <= 0) {
@@ -265,6 +270,16 @@ export async function runReviewJobs(deps: ReviewRunnerDeps, options: { now?: () 
     else if (recorded === "dead") result.dead.push(job.id);
     else if (recorded === "retry") (typeof kind === "object" ? result.deferred : result.retried).push(job.id);
     else (kind === "skipped" ? result.skipped : result.reviewed).push(job.id);
+    log({
+      job: job.id,
+      revision: job.revisionId,
+      pr: job.prNumber,
+      head: job.headSha.slice(0, 12),
+      outcome: recorded === "retry" && typeof kind === "object" ? "deferred" : recorded === "done" ? (kind === "skipped" ? "skipped" : "reviewed") : recorded,
+      attempts,
+      ms: now().getTime() - startedAt,
+      ...(outcome === "done" ? {} : "dead" in outcome ? { error: outcome.dead } : { error: outcome.error, retryAt: outcome.retryAt.toISOString() }),
+    });
   }
   return result;
 }

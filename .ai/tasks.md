@@ -26,7 +26,7 @@ Owners follow the table in `AGENTS.md`. Exit checks come from the plan's schedul
 
 Codex takes over remaining implementation and draft work from Claude and Gemini on 2026-12-18. Existing PRs retain their authors. Claude and Gemini independently review Codex changes. Chintan owns final publication and merge decisions.
 
-- [ ] T-023 · Verify preview security, scheduled drain, failed delivery recovery and release evidence · Codex · Include all 12 adversarial checks before release.
+- [ ] T-023 · Verify preview security, scheduled drain, failed delivery recovery and release evidence · Claude · Recovery, logging and the map of all 12 adversarial checks are in review on `claude/t023-recovery`. Left: check on the deployed preview.
 
 - [ ] T-008 · Lambda review worker with two Bedrock reviewers · `functions/` · Codex · #20–22. Schema-validated JSON, invalid output or timeout = fail (test 8), server-side allow-list of reviewer model ids, daily budget cap, cost metering. Uses `src/lib/scanner` and `src/lib/models`.
 - [ ] T-012 · In review on codex/replay · Per-visitor replay of a recorded real run, and the "watch it go stale" button · `src/app/` · Codex · Test 12: public mode can't write check runs and stops at the budget cap.
