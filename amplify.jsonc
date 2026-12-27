@@ -2,6 +2,7 @@
   "name": "limpid-gate",
   "env": {
     // Deployed: GitHub is the only way to sign in, because sign-off needs a GitHub account.
+    // Any new environment needs its own block like these, or it gets the local one, with email sign-in on.
     "production": {
       "backend": {
         "auth": {

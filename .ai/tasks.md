@@ -6,7 +6,7 @@ Owners follow the table in `AGENTS.md`. Exit checks come from the plan's schedul
 
 ## In progress
 
-- [ ] T-013 · Sign-in, install flow and `.limpid.yml` policy loading · Claude (backend), Gemini (screens) · since 2026-12-27 · Merged: policy loading (#32), follow-ups (#33), sign-off backend (#35). Screens in progress on `gemini/t013-screens`. Left: turn on GitHub sign-in (needs the App's client secret). Exit: a friend installs it on their repo without help; record the install time for the article.
+- [ ] T-013 · Sign-in, install flow and `.limpid.yml` policy loading · Claude (backend), Gemini (screens) · since 2026-12-27 · Merged: policy loading (#32), follow-ups (#33), sign-off backend (#35). Screens (#37), GitHub sign-in (#38). Deployed to preview 2026-12-28. Left: a real sign-in and sign-off on preview. Exit: a friend installs it on their repo without help; record the install time for the article.
 - [ ] T-023 · Verify preview security, scheduled drain, failed delivery recovery and release evidence · Claude · Code merged in #31. Left: deploy to preview, set `LIMPID_DRAIN_SECRET` and `LIMPID_APP_URL` on the repo, and check it live.
 
 ## Blocked
