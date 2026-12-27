@@ -5,8 +5,9 @@
  */
 import { createClient } from "@aws-amplifygen3/backend-client-js";
 import { fromNodeProviderChain } from "@aws-sdk/credential-providers";
-import { compareDiff, getPull, installationToken, listCheckRuns, openPullsForCommit, publishGateCheck, readAppConfig } from "../github/app";
+import { compareDiff, getPull, installationToken, listCheckRuns, openPullsForCommit, publishGateCheck, readAppConfig, readBranchFile } from "../github/app";
 import type { RepoGitHub, WebhookDeps } from "../github/webhook-handler";
+import { parseRepoPolicy, POLICY_FILE } from "../gate/repo-policy";
 import { parseTrustedChecks } from "../gate/spike";
 import { PostgresLedgerStore } from "../ledger/store";
 import { parseReviewerIds, resolveReviewers } from "../review/allowlist";
@@ -76,6 +77,8 @@ function repoGitHub(token: string, owner: string, repo: string): RepoGitHub {
         isFork: pull.head.repo?.id !== pull.base.repo.id,
         baseSha: pull.base.sha,
         baseRepoId: pull.base.repo.id,
+        // The base branch's tip, not the PR: a pull request can't change the rules that judge it.
+        repoPolicy: parseRepoPolicy(await readBranchFile(token, owner, repo, POLICY_FILE, pull.base.ref, signal)),
       };
     },
     async listCheckRuns(sha, signal) {

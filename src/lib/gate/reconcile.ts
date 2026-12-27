@@ -1,3 +1,4 @@
+import type { RepoPolicyFile } from "./repo-policy";
 import { decideGate, type ObservedCheckRun, type SpikeVerdict, type TrustedCheck } from "./spike";
 
 /**
@@ -20,6 +21,8 @@ export interface PullSnapshot {
   baseSha: string;
   /** GitHub's id of the base repository (the repo the PR targets). */
   baseRepoId: number;
+  /** `.limpid.yml` at the tip of the base branch. Absent only in tests and offline callers: treated as no file. */
+  repoPolicy?: RepoPolicyFile;
 }
 
 /** The GitHub calls reconcile needs; injected so tests can fake GitHub. */

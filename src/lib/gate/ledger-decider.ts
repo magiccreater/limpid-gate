@@ -22,6 +22,7 @@ import { revisionPolicy } from "./authorship";
 import { evaluateGate } from "./evaluate";
 import { needsReview, policyVersion } from "./policy";
 import type { Decider, ReconcileContext } from "./reconcile";
+import { POLICY_FILE } from "./repo-policy";
 import { isTrusted, type ObservedCheckRun } from "./spike";
 
 /** Evaluations retried when the ledger changes underneath them before the decision is written. */
@@ -47,6 +48,9 @@ export function ledgerDecider(
   configured: GatePolicy,
 ): Decider {
   return async (pull, evidenceRuns, ctx: ReconcileContext = {}) => {
+    if (pull.repoPolicy?.kind === "invalid") {
+      return { kind: "fail", summary: `\`${POLICY_FILE}\` on the base branch is invalid, so the gate stays closed: ${pull.repoPolicy.error}.` };
+    }
     const policy = revisionPolicy(configured, pull);
     const version = policyVersion(policy);
     const guard = () => {

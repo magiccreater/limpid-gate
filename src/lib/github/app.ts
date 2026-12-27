@@ -137,11 +137,30 @@ export async function publishGateCheck(token: string, check: GateCheck, signal?:
   });
 }
 
+/** A file on a branch as text, or null if the branch doesn't have it. */
+export async function readBranchFile(token: string, owner: string, repo: string, path: string, branch: string, signal?: AbortSignal): Promise<string | null> {
+  const url = `/repos/${owner}/${repo}/contents/${path}?ref=${encodeURIComponent(`refs/heads/${branch}`)}`;
+  const timeout = AbortSignal.timeout(GITHUB_CALL_TIMEOUT_MS);
+  const response = await fetch(`${GITHUB_API}${url}`, {
+    headers: {
+      accept: "application/vnd.github.raw+json",
+      authorization: `Bearer ${token}`,
+      "x-github-api-version": "2022-11-28",
+      "user-agent": "limpid-gate",
+    },
+    cache: "no-store",
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(await githubError("GET", url, response));
+  return response.text();
+}
+
 export interface ApiPull {
   number: number;
   state: "open" | "closed";
   head: { sha: string; repo: { id: number; full_name: string } | null };
-  base: { sha: string; repo: { id: number; full_name: string } };
+  base: { sha: string; ref: string; repo: { id: number; full_name: string } };
 }
 
 /** The PR as GitHub reports it now (not as a webhook snapshot). */
