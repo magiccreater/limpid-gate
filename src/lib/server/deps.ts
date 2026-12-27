@@ -5,9 +5,11 @@
  */
 import { createClient } from "@aws-amplifygen3/backend-client-js";
 import { fromNodeProviderChain } from "@aws-sdk/credential-providers";
-import { compareDiff, getPull, installationToken, listAppDeliveries, listCheckRuns, openPullsForCommit, publishGateCheck, readAppConfig, readBranchFile, redeliverAppDelivery } from "../github/app";
+import { compareDiff, findPull, getPull, installationToken, listAppDeliveries, listCheckRuns, openPullsForCommit, publishGateCheck, readAppConfig, readBranchFile, redeliverAppDelivery, repoInstallation, writerLogin, type ApiPull } from "../github/app";
 import type { DeliveryApi } from "../github/redeliver";
-import type { RepoGitHub, WebhookDeps } from "../github/webhook-handler";
+import { jobRunner, type RepoGitHub, type WebhookDeps } from "../github/webhook-handler";
+import { runReconcileJobs } from "../gate/jobs";
+import type { PullSnapshot } from "../gate/reconcile";
 import { MAX_POLICY_BYTES, parseRepoPolicy, POLICY_FILE } from "../gate/repo-policy";
 import { parseTrustedChecks } from "../gate/spike";
 import { PostgresLedgerStore } from "../ledger/store";
@@ -15,6 +17,8 @@ import { parseReviewerIds, resolveReviewers } from "../review/allowlist";
 import { bedrockClient, bedrockReviewModel, type ConverseClient } from "../review/bedrock";
 import { parsePriceTable } from "../review/cost";
 import type { ReviewConfig } from "../review/jobs";
+import type { SignoffDeps } from "../signoff/handler";
+import { requestSigner } from "./signer";
 
 /** Default daily model-review budget per installation, in USD, when LIMPID_REVIEW_DAILY_CAP_USD is unset. */
 export const DEFAULT_REVIEW_DAILY_CAP_USD = 1;
@@ -65,23 +69,24 @@ export function ledgerStore(): PostgresLedgerStore {
   return store;
 }
 
+async function pullSnapshot(token: string, owner: string, repo: string, pull: ApiPull, signal?: AbortSignal): Promise<PullSnapshot> {
+  return {
+    number: pull.number,
+    state: pull.state,
+    headSha: pull.head.sha,
+    // Compare ids, not names: names change on rename and differ in case.
+    // A deleted fork has no head repo; treat it as a fork (fail-closed).
+    isFork: pull.head.repo?.id !== pull.base.repo.id,
+    baseSha: pull.base.sha,
+    baseRepoId: pull.base.repo.id,
+    // The base branch's tip, not the PR: a pull request can't change the rules that judge it.
+    repoPolicy: parseRepoPolicy(await readBranchFile(token, owner, repo, POLICY_FILE, pull.base.ref, MAX_POLICY_BYTES, signal)),
+  };
+}
+
 function repoGitHub(token: string, owner: string, repo: string): RepoGitHub {
   return {
-    async getPull(prNumber, signal) {
-      const pull = await getPull(token, owner, repo, prNumber, signal);
-      return {
-        number: pull.number,
-        state: pull.state,
-        headSha: pull.head.sha,
-        // Compare ids, not names: names change on rename and differ in case.
-        // A deleted fork has no head repo; treat it as a fork (fail-closed).
-        isFork: pull.head.repo?.id !== pull.base.repo.id,
-        baseSha: pull.base.sha,
-        baseRepoId: pull.base.repo.id,
-        // The base branch's tip, not the PR: a pull request can't change the rules that judge it.
-        repoPolicy: parseRepoPolicy(await readBranchFile(token, owner, repo, POLICY_FILE, pull.base.ref, MAX_POLICY_BYTES, signal)),
-      };
-    },
+    getPull: async (prNumber, signal) => pullSnapshot(token, owner, repo, await getPull(token, owner, repo, prNumber, signal), signal),
     async listCheckRuns(sha, signal) {
       const list = await listCheckRuns(token, owner, repo, sha, signal);
       const runs = list.runs.map((r) => ({
@@ -137,6 +142,38 @@ export function webhookDeps(): WebhookDeps {
         tokens.set(githubInstallationId, token);
       }
       return repoGitHub(await tokens.get(githubInstallationId)!, owner, repo);
+    },
+  };
+}
+
+/** How long a sign-off waits for the gate to be published; the queued job is retried after that. */
+const SIGNOFF_RECONCILE_MS = 20_000;
+
+export function signoffDeps(): SignoffDeps {
+  const deps = webhookDeps();
+  return {
+    store: deps.store,
+    trusted: deps.trusted,
+    reviews: deps.reviews,
+    signer: (request) => requestSigner(request),
+    async repo(owner, repo) {
+      const config = readAppConfig();
+      const githubInstallationId = await repoInstallation(config, owner, repo);
+      if (githubInstallationId === null) return null;
+      const token = await installationToken(config, githubInstallationId);
+      return {
+        githubInstallationId,
+        writerLogin: (githubUserId) => writerLogin(token, owner, repo, githubUserId),
+        async getPull(prNumber) {
+          const pull = await findPull(token, owner, repo, prNumber);
+          return pull && pullSnapshot(token, owner, repo, pull);
+        },
+      };
+    },
+    async reconcile(pr) {
+      const id = await deps.store.enqueueReconcile(pr);
+      const run = await runReconcileJobs(deps.store, jobRunner(deps), { ids: [id], limit: 1, budgetMs: SIGNOFF_RECONCILE_MS });
+      if (!run.done.includes(id)) throw new Error(`reconcile job ${id} is still queued`);
     },
   };
 }

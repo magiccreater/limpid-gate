@@ -142,7 +142,7 @@ model_reviews:
   min_distinct_families: 2   # 2 to 5
 scans:
   risky_patterns: block      # or warn (the default)
-human_signoff: false         # true keeps the gate pending until sign-off ships (T-013)
+human_signoff: false         # true: someone with write access must sign off on each revision
 ```
 
 - The gate reads the file from the tip of the base branch, so a pull request can't change its own rules. Protect that branch.
