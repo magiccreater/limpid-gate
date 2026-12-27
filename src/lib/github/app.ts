@@ -141,8 +141,12 @@ export async function publishGateCheck(token: string, check: GateCheck, signal?:
   });
 }
 
-/** A file on a branch as text, or null if the branch doesn't have it. */
-export async function readBranchFile(token: string, owner: string, repo: string, path: string, branch: string, signal?: AbortSignal): Promise<string | null> {
+/**
+ * A file on a branch as text, or null if the branch doesn't have it. Stops
+ * downloading once it has more than `maxBytes`, so a result longer than that
+ * is cut off: the caller must reject it as too large.
+ */
+export async function readBranchFile(token: string, owner: string, repo: string, path: string, branch: string, maxBytes: number, signal?: AbortSignal): Promise<string | null> {
   const url = `/repos/${owner}/${repo}/contents/${path}?ref=${encodeURIComponent(`refs/heads/${branch}`)}`;
   const timeout = AbortSignal.timeout(GITHUB_CALL_TIMEOUT_MS);
   const response = await fetch(`${GITHUB_API}${url}`, {
@@ -157,7 +161,16 @@ export async function readBranchFile(token: string, owner: string, repo: string,
   });
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(await githubError("GET", url, response));
-  return response.text();
+  if (!response.body) return "";
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  // Leaving the loop early cancels the download.
+  for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+    chunks.push(chunk);
+    size += chunk.byteLength;
+    if (size > maxBytes) break;
+  }
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 export interface ApiPull {
@@ -255,11 +268,11 @@ export async function listAppDeliveries(config: GitHubAppConfig, since: Date, si
     const path: string = `/app/hook/deliveries?per_page=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
     const response = await githubFetch(path, jwt, { signal });
     // Quote the ids before parsing, so large ones keep every digit.
-    const rows = JSON.parse((await response.text()).replace(/"id":\s*(\d+)/g, '"id":"$1"')) as { id: string; guid: string; delivered_at: string; status_code: number }[];
+    const rows = JSON.parse((await response.text()).replace(/"id":\s*(\d+)/g, '"id":"$1"')) as { id: string; guid: string; delivered_at: string; status_code: number | null }[];
     for (const r of rows) {
       const deliveredAt = new Date(r.delivered_at);
       if (deliveredAt < since) return { deliveries, complete: true };
-      deliveries.push({ id: r.id, guid: r.guid, deliveredAt, statusCode: r.status_code });
+      deliveries.push({ id: r.id, guid: r.guid, deliveredAt, statusCode: r.status_code ?? 0 });
     }
     const next = /<([^>]+)>;\s*rel="next"/.exec(response.headers.get("link") ?? "")?.[1];
     cursor = next ? new URL(next).searchParams.get("cursor") : null;

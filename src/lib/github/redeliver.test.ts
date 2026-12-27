@@ -55,6 +55,15 @@ describe("redeliverFailed (T-023)", () => {
   });
 });
 
+it("AC-007: stops asking once its time is up, and says it isn't complete", async () => {
+  const controller = new AbortController();
+  const { impl, sent } = api([attempt("a", 500, 90, "1"), attempt("b", 500, 80, "2")]);
+  const redeliver = impl.redeliver;
+  impl.redeliver = async (id) => { await redeliver(id); controller.abort(); };
+  expect(await redeliverFailed(impl, NOW, controller.signal)).toMatchObject({ redelivered: ["a"], errors: [], complete: false });
+  expect(sent).toEqual(["1"]);
+});
+
 describe("the App's delivery API (T-023)", () => {
   afterEach(() => vi.unstubAllGlobals());
   const config = { appId: "1", privateKeyPem: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }).toString() };

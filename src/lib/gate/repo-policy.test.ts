@@ -133,9 +133,44 @@ describe("`.limpid.yml` through the ledger and the review job", () => {
     expect(verdict.summary).toContain('unknown key "human_signof" in the file');
   });
 
+  it("AC-138: the ledger records the invalid file as its own failed revision, and a repaired file starts over", async () => {
+    const store = new MemoryLedgerStore();
+    const decide = ledgerDecider(store, ref, policyFromTrusted([{ appId: CI, name: "verify" }]));
+    const good = pull("version: 1");
+    const runs = [ciRun("verify", 1, new Date(0))];
+    expect((await decide(good, runs)).kind).toBe("pass");
+    await decide(pull("version: 2"), runs);
+    expect(store.decisions.at(-1)).toMatchObject({ decision: "fail" });
+    expect((await store.snapshot(store.revisions[0].id)).current).toBe(false);
+    const count = store.decisions.length;
+    await decide(pull("version: 2"), runs); // deciding again adds nothing
+    expect(store.decisions).toHaveLength(count);
+    expect((await decide(good, runs)).kind).toBe("pending"); // the old run can't count for the repaired policy
+    expect((await decide(good, [...runs, ciRun("verify", 2, new Date(Date.now() + 60_000))])).kind).toBe("pass");
+  });
+
+  it("AC-142: no model is paid for when the file is invalid, and the job still runs once it is repaired", async () => {
+    const store = new MemoryLedgerStore();
+    let called = 0;
+    const model = { async complete() { called++; return { text: '{"verdict":"pass","summary":"ok","findings":[]}', usage: { inputTokens: 10, outputTokens: 10 } }; } };
+    // The reviewed demo commits have an author even without a file, so only the invalid file can stop the calls.
+    const demo = { baseRepoId: 1489968744, baseSha: "f457f3ca9bd05cbf03508ac28d55dbfdb26d5c23", headSha: "6d3646e373431fa9f97ab1643530245ee70935fa" };
+    await ledgerDecider(store, ref, server)(pull("version: 1", demo), []);
+    let current = pull("version: 2", demo);
+    const run = (at: Date) => runReviewJobs({ store, log: () => {}, reviews: { ...reviews, model }, github: async () => ({ getPull: async () => current, compareDiff: async () => "diff --git a/x.ts b/x.ts\n--- a/x.ts\n+++ b/x.ts\n@@ -1 +1 @@\n-a\n+b\n" }) }, { now: () => at });
+    const t0 = new Date();
+    expect((await run(t0)).deferred).toHaveLength(1);
+    expect(called).toBe(0);
+    expect(store.reviewJobs[0]).toMatchObject({ status: "pending", attempts: 0, lastError: ".limpid.yml on the base branch is invalid" });
+    current = pull("version: 1", demo);
+    expect((await run(new Date(t0.getTime() + 5 * 60_000))).reviewed).toHaveLength(1);
+    expect(called).toBe(2);
+  });
+
   it.each([
     ["version: 1\nauthor: human", 2, "pass"],
     ["version: 1\nauthor: openai", 2, "pass"],
+    ["version: 1\nauthor: human\nmodel_reviews: {min_distinct_families: 3}", 0, "pending"], // three can't be reached with two
     ["version: 1\nauthor: qwen", 0, "pending"], // only one independent family is left, so none is paid for
     [null, 0, "pending"],
     ["version: 1\nauthor: skynet", 0, "fail"],
@@ -157,13 +192,27 @@ describe("`.limpid.yml` through the ledger and the review job", () => {
 
 describe("readBranchFile", () => {
   afterEach(() => vi.unstubAllGlobals());
+  it("AC-143: stops downloading an oversized file, and the parser refuses what it got", async () => {
+    let sent = 0;
+    let cancelled = false;
+    const body = new ReadableStream({
+      pull(c) { sent++; c.enqueue(new TextEncoder().encode("version: 1 ".padEnd(8_192, " "))); },
+      cancel() { cancelled = true; },
+    });
+    vi.stubGlobal("fetch", async () => new Response(body));
+    const text = await readBranchFile("t", "acme", "demo", ".limpid.yml", "main", MAX_POLICY_BYTES);
+    expect(cancelled).toBe(true);
+    expect(sent).toBeLessThan(6);
+    expect(parseRepoPolicy(text)).toMatchObject({ kind: "invalid", error: expect.stringContaining("larger than") });
+  });
+
   it("AC-140: reads the branch by its full ref; only a 404 means no file, any other error throws", async () => {
     const answers = [new Response("version: 1"), new Response("{}", { status: 404 }), new Response('{"message":"boom"}', { status: 500 })];
     const urls: string[] = [];
     vi.stubGlobal("fetch", async (url: string) => (urls.push(url), answers.shift()!));
-    expect(await readBranchFile("t", "acme", "demo", ".limpid.yml", "release/1&x")).toBe("version: 1");
+    expect(await readBranchFile("t", "acme", "demo", ".limpid.yml", "release/1&x", 100)).toBe("version: 1");
     expect(urls[0]).toBe("https://api.github.com/repos/acme/demo/contents/.limpid.yml?ref=refs%2Fheads%2Frelease%2F1%26x");
-    expect(await readBranchFile("t", "acme", "demo", ".limpid.yml", "main")).toBeNull();
-    await expect(readBranchFile("t", "acme", "demo", ".limpid.yml", "main")).rejects.toThrow(/500 boom/);
+    expect(await readBranchFile("t", "acme", "demo", ".limpid.yml", "main", 100)).toBeNull();
+    await expect(readBranchFile("t", "acme", "demo", ".limpid.yml", "main", 100)).rejects.toThrow(/500 boom/);
   });
 });
