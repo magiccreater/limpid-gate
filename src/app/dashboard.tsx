@@ -323,8 +323,8 @@ export function DashboardView({ data }: { data: Dashboard }) {
               {v}
             </button>
           ))}
-          <Link href="/install" className="repo" style={{ marginTop: 4 }}>
-            <Icon name="lock" size={16} />
+          <Link href="/install">
+            <Icon name="lock" />
             Install on your repo
           </Link>
         </nav>
@@ -449,9 +449,14 @@ export function DashboardView({ data }: { data: Dashboard }) {
                         </a>
                       </div>
                     </div>
-                    <a className="github" href={github + "/pull/" + pull.number} target="_blank" rel="noreferrer">
-                      View on GitHub <Icon name="external" size={15} />
-                    </a>
+                    <div className="titleActions">
+                      <Link className="github" href={`/pr/${repository}/${pull.number}`}>
+                        Sign-off status
+                      </Link>
+                      <a className="github" href={github + "/pull/" + pull.number} target="_blank" rel="noreferrer">
+                        View on GitHub <Icon name="external" size={15} />
+                      </a>
+                    </div>
                   </div>
                   {view === "Pull requests" && (
                     <>

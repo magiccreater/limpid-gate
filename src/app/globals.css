@@ -92,6 +92,7 @@ aside {
 .repo,
 .source,
 nav button,
+aside nav > a,
 header,
 .crumb,
 .mode,
@@ -148,7 +149,8 @@ nav > small {
   font-weight: 600;
   margin: 0 12px 11px;
 }
-nav button {
+nav button,
+aside nav > a {
   border-radius: 7px;
   width: 100%;
   padding: 10px 12px;
@@ -156,8 +158,11 @@ nav button {
   font-size: 13px;
   font-weight: 500;
   gap: 12px;
+  color: inherit;
+  text-decoration: none;
 }
 nav button:hover,
+aside nav > a:hover,
 .repo:hover {
   background: #25364b;
   filter: none;
@@ -271,6 +276,12 @@ main {
   gap: 5px;
   margin-left: 5px;
   color: var(--teal);
+}
+.titleActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 .github,
 select {
