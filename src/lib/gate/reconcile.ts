@@ -45,6 +45,8 @@ export interface ReconcileResult {
   prNumber: number;
   headSha: string | null;
   verdict: SpikeVerdict["kind"] | "skipped";
+  /** Set when the PR is closed: the repository it is in. Names can be reused; ids can't. */
+  closedInRepoId?: number;
   published: number;
   converged: boolean;
 }
@@ -79,7 +81,7 @@ export async function reconcileGate(
 
   for (let round = 0; round < maxRounds; round++) {
     const pull = await gh.getPull(prNumber, ctx.signal);
-    if (pull.state !== "open") return { prNumber, headSha: pull.headSha, verdict: "skipped", published, converged: true };
+    if (pull.state !== "open") return { prNumber, headSha: pull.headSha, verdict: "skipped", closedInRepoId: pull.baseRepoId, published, converged: true };
     headSha = pull.headSha;
 
     const list = await gh.listCheckRuns(headSha, ctx.signal);

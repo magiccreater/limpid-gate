@@ -66,7 +66,12 @@ export function jobRunner(deps: Pick<WebhookDeps, "github" | "trusted" | "ourApp
       const decide = ledgerDecider(deps.store, job, gatePolicyFor(deps.trusted, deps.reviews));
       const result = await reconcileGate(gh, job.prNumber, decide, deps.ourAppId, undefined, ctx);
       if (!result.converged) throw new Error(`reconcile of PR #${job.prNumber} did not converge after ${result.published} publishes`);
-      if (result.verdict === "skipped") await deps.store.closePull(job);
+      if (result.closedInRepoId !== undefined) {
+        // Like every ledger write: a run past its lease must not undo what a later run saw (the PR reopened).
+        ctx.signal.throwIfAborted();
+        ctx.assertCanPublish();
+        await deps.store.closePull(job.githubInstallationId, result.closedInRepoId, job.prNumber);
+      }
     },
   };
 }
