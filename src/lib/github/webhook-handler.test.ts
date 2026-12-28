@@ -195,6 +195,36 @@ describe("handleWebhook (T-006)", () => {
     expect(gh.gate()?.conclusion).toBe("failure");
   });
 
+  it("T-023 AC-007: a re-check applies new server rules to an open PR that nothing else touched", async () => {
+    const { store, gh, deps } = setup();
+    gh.addCi(A, "success");
+    await handleWebhook(delivery("d-r1", "pull_request", prOpened), deps);
+    expect(gh.gate()?.conclusion).toBe("success");
+    // The server now requires another check. No event arrives.
+    const stricter = { ...deps, trusted: parseTrustedChecks(`${CI}:verify,${CI}:security`) };
+    expect(await store.enqueueRechecks(new Date(Date.now() - 60_000), 5)).toBe(0); // checked just now
+    expect(await store.enqueueRechecks(new Date(Date.now() + 60_000), 0)).toBe(0);
+    expect(await store.enqueueRechecks(new Date(Date.now() + 60_000), 5)).toBe(1);
+    expect(await store.enqueueRechecks(new Date(Date.now() + 60_000), 5)).toBe(0); // already queued
+    await runReconcileJobs(store, jobRunner(stricter), { now: later });
+    expect(gh.gate()?.conclusion).not.toBe("success");
+  });
+
+  it("T-023 AC-008: a closed PR isn't re-checked until it is reopened", async () => {
+    const { store, gh, deps } = setup();
+    gh.addCi(A, "success");
+    await handleWebhook(delivery("d-c1", "pull_request", prOpened), deps);
+    const soon = new Date(Date.now() + 60_000);
+    gh.pull.state = "closed";
+    // The close event was missed, so the first re-check finds out.
+    expect(await store.enqueueRechecks(soon, 5)).toBe(1);
+    await runReconcileJobs(store, jobRunner(deps), { now: later });
+    expect(await store.enqueueRechecks(soon, 5)).toBe(0);
+    gh.pull.state = "open";
+    await handleWebhook(delivery("d-c2", "pull_request", prOpened), deps);
+    expect(await store.enqueueRechecks(soon, 5)).toBe(1);
+  });
+
   it("a deferred job is retried by the drain and ends in GitHub's current state", async () => {
     const { store, gh, deps } = setup();
     gh.addCi(A, "success");

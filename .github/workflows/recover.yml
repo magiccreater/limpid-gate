@@ -1,6 +1,6 @@
 name: Recover
 
-# Repairs what a failed request left behind: resends failed webhook deliveries, then runs due jobs.
+# Repairs what a failed request left behind: resends failed webhook deliveries, re-checks open PRs, then runs due jobs.
 # Does nothing until the repository variable LIMPID_APP_URL is set.
 on:
   schedule:
@@ -22,7 +22,7 @@ jobs:
       APP_URL: ${{ vars.LIMPID_APP_URL }}
       DRAIN_SECRET: ${{ secrets.LIMPID_DRAIN_SECRET }}
     steps:
-      - name: Drain due jobs and redeliver failed webhooks
+      - name: Redeliver failed webhooks, re-check open PRs and drain due jobs
         run: |
           set -euo pipefail
           case "$APP_URL" in https://*) ;; *) echo "LIMPID_APP_URL must start with https://" >&2; exit 1 ;; esac
@@ -34,6 +34,8 @@ jobs:
           }
           failed=0
           call /api/internal/deliveries/redeliver || failed=1
+          # Queues open PRs that nothing has checked for an hour; the drains below run them.
+          call /api/internal/pulls/recheck || failed=1
           # Each drain runs at most one review.
           for _ in 1 2 3; do call /api/internal/jobs/drain || failed=1; done
           exit "$failed"
