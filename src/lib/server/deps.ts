@@ -170,9 +170,9 @@ export function signoffDeps(): SignoffDeps {
         },
       };
     },
-    async reconcile(pr) {
+    async reconcile(pr, budgetMs = SIGNOFF_RECONCILE_MS) {
       const id = await deps.store.enqueueReconcile(pr);
-      const run = await runReconcileJobs(deps.store, jobRunner(deps), { ids: [id], limit: 1, budgetMs: SIGNOFF_RECONCILE_MS });
+      const run = await runReconcileJobs(deps.store, jobRunner(deps), { ids: [id], limit: 1, budgetMs });
       if (!run.done.includes(id)) throw new Error(`reconcile job ${id} is still queued`);
     },
   };

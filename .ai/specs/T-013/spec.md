@@ -37,7 +37,7 @@ The required checks came from one server setting, and only our demo commits had 
 ## API for the screens (Gemini)
 `/api/repos/{owner}/{repo}/pulls/{number}/signoff`, same origin, session cookie. On a deployed app the browser client must be created with `{ auth: { sessionStore: "cookie" } }`, and the root page must create it.
 
-- `GET` → 200 `SignoffView` (`src/lib/signoff/handler.ts`): `state` is `ready`, `signed`, `waiting`, `updating`, `not_required` or `closed`, plus `reasons`, `revisionId`, `headSha`, `baseSha`, `signoffs`, `login`.
+- `GET` → 200 `SignoffView` (`src/lib/signoff/handler.ts`): `state` is `ready`, `signed`, `waiting`, `updating`, `not_required` or `closed`, plus `reasons`, `revisionId`, `headSha`, `baseSha`, `signoffs`, `login`. If the ledger's revision isn't the one GitHub shows, our own page's request re-checks the PR first, so `updating` means that attempt failed or the PR was never recorded.
 - `POST {"revisionId": n}` with the id from `GET` → 200 `{signed, published, view}`. `published: false` means the sign-off is saved and GitHub will follow.
 - 401 `signed_out`, 403 `no_github_account` or `cross_site`, 404 `not_found` (no PR, not installed or no write access), 409 `changed` or `not_ready` (with a fresh `view`), 502 `unavailable`.
 
@@ -51,6 +51,7 @@ The required checks came from one server setting, and only our demo commits had 
 - AC-158: The sign-off is kept if publishing fails.
 - AC-159: The GitHub id comes from the live session's linked account.
 - AC-161, AC-163: The write is atomic in Postgres, and browsers can't call it.
+- AC-164: Our own page's `GET`, for someone who can write, catches up a PR whose recorded revision is behind GitHub. Other sites and non-writers can't trigger it.
 
 ## Known limit
 A sign-off belongs to the revision. If a check is re-run on the same revision and passes again, the earlier sign-off still counts.

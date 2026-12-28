@@ -164,4 +164,47 @@ describe("sign-off (T-013b)", () => {
     expect(await res.json()).toMatchObject({ signed: true, view: { state: "updating", revisionId: null } });
     expect(store.signoffs).toHaveLength(1);
   });
+
+  it("AC-164: opening the page of a PR the ledger is behind on catches it up", async () => {
+    const open = (over: Partial<SignoffDeps> = {}, site = "same-origin") =>
+      handleSignoff(new Request("https://app.example/x", { headers: { "sec-fetch-site": site } }), params, { ...deps, ...over });
+    await decide();
+    const old = await view();
+    pull = { ...pull, repoPolicy: parseRepoPolicy(`${POLICY}\nscans: {risky_patterns: block}`) };
+
+    // Not for another site's request, and not for someone who can't write.
+    expect(await (await open({}, "cross-site")).json()).toMatchObject({ state: "updating" });
+    expect((await open({ signer: async () => ({ userId: "u2", githubUserId: 2002 }) })).status).toBe(404);
+    expect(deps.reconcile).not.toHaveBeenCalled();
+    // A failure is still an answer, and the next refresh tries again.
+    expect(await (await open({ reconcile: async () => { throw new Error("GitHub 500"); } })).json()).toMatchObject({ state: "updating", revisionId: null });
+
+    const caught = (await (await open()).json()) as SignoffView;
+    expect(deps.reconcile).toHaveBeenCalledExactlyOnceWith({ ...ref, prNumber: 7 }, 8_000);
+    expect(caught.state).not.toBe("updating");
+    expect(caught.revisionId).not.toBe(old.revisionId);
+    // Up to date now, so looking again does nothing.
+    await open();
+    expect(deps.reconcile).toHaveBeenCalledTimes(1);
+    expect(store.signoffs).toHaveLength(0);
+  });
+
+  const openPage = (over: Partial<SignoffDeps> = {}) =>
+    handleSignoff(new Request("https://app.example/x", { headers: { "sec-fetch-site": "same-origin" } }), params, { ...deps, ...over });
+
+  it("AC-164: shows the new state when someone else caught up at the same moment", async () => {
+    await decide();
+    pull = { ...pull, headSha: "c".repeat(40) };
+    // The webhook holds the job, so our run doesn't finish it, but the ledger has moved on.
+    const busy = async () => { await decide(); throw new Error("reconcile job 1 is still queued"); };
+    expect((await (await openPage({ reconcile: busy })).json()).state).toBe("ready");
+  });
+
+  it("AC-164: a broken .limpid.yml is recorded, so an old pass doesn't stay on GitHub", async () => {
+    await decide();
+    pull = { ...pull, repoPolicy: parseRepoPolicy("version: 1\nnope: true") };
+    for (let i = 0; i < 2; i++) expect(await (await openPage()).json()).toMatchObject({ state: "waiting", revisionId: null });
+    expect(deps.reconcile).toHaveBeenCalledTimes(1);
+    expect(store.decisions.at(-1)!.decision).toBe("fail");
+  });
 });
