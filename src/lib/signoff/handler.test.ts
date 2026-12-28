@@ -164,4 +164,28 @@ describe("sign-off (T-013b)", () => {
     expect(await res.json()).toMatchObject({ signed: true, view: { state: "updating", revisionId: null } });
     expect(store.signoffs).toHaveLength(1);
   });
+
+  it("AC-159: opening the page of a PR the ledger is behind on catches it up", async () => {
+    const open = (over: Partial<SignoffDeps> = {}, site = "same-origin") =>
+      handleSignoff(new Request("https://app.example/x", { headers: { "sec-fetch-site": site } }), params, { ...deps, ...over });
+    await decide();
+    const old = await view();
+    pull = { ...pull, repoPolicy: parseRepoPolicy(`${POLICY}\nscans: {risky_patterns: block}`) };
+
+    // Not for another site's request, and not for someone who can't write.
+    expect(await (await open({}, "cross-site")).json()).toMatchObject({ state: "updating" });
+    expect((await open({ signer: async () => ({ userId: "u2", githubUserId: 2002 }) })).status).toBe(404);
+    expect(deps.reconcile).not.toHaveBeenCalled();
+    // A failure is still an answer, and the next refresh tries again.
+    expect(await (await open({ reconcile: async () => { throw new Error("GitHub 500"); } })).json()).toMatchObject({ state: "updating", revisionId: null });
+
+    const caught = (await (await open()).json()) as SignoffView;
+    expect(deps.reconcile).toHaveBeenCalledExactlyOnceWith({ ...ref, prNumber: 7 });
+    expect(caught.state).not.toBe("updating");
+    expect(caught.revisionId).not.toBe(old.revisionId);
+    // Up to date now, so looking again does nothing.
+    await open();
+    expect(deps.reconcile).toHaveBeenCalledTimes(1);
+    expect(store.signoffs).toHaveLength(0);
+  });
 });
