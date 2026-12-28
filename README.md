@@ -135,11 +135,12 @@ Sign-in uses the same GitHub App. In the App's settings on GitHub:
 2. Under account permissions, set **Email addresses** to read-only.
 3. Generate a client secret.
 
-Then put your App's client ID in `amplify.jsonc` (`backend.auth.socialProviders.github.clientId`) and give the secret to each place that needs it:
+Then replace all three `clientId` values in `amplify.jsonc` (preview, production and the local block) with your App's client ID, and give the secret to each place that needs it:
 
 ```bash
-# Local stack: this gitignored file. `aws amplifygen3 local run` won't start without the line.
-echo 'GITHUB_CLIENT_SECRET=<your secret>' >> .secrets/client_secrets.env && chmod 600 .secrets/client_secrets.env
+# Local stack: create this gitignored file, then add one line in your editor: GITHUB_CLIENT_SECRET=<your secret>
+# `aws amplifygen3 local run` won't start without it.
+mkdir -p .secrets && touch .secrets/client_secrets.env && chmod 600 .secrets/client_secrets.env
 # Deployed: `aws amplifygen3 deploy` is refused until this is set.
 sed -n 's/^GITHUB_CLIENT_SECRET=//p' .secrets/client_secrets.env | tr -d '\n' | aws amplifygen3 var set GITHUB_CLIENT_SECRET --secret --scope BACKEND --env preview
 ```
