@@ -51,6 +51,7 @@ The required checks came from one server setting, and only our demo commits had 
 - AC-158: The sign-off is kept if publishing fails.
 - AC-159: The GitHub id comes from the live session's linked account.
 - AC-161, AC-163: The write is atomic in Postgres, and browsers can't call it.
+- AC-164: Our own page's `GET`, for someone who can write, catches up a PR whose recorded revision is behind GitHub. Other sites and non-writers can't trigger it.
 
 ## Known limit
 A sign-off belongs to the revision. If a check is re-run on the same revision and passes again, the earlier sign-off still counts.
