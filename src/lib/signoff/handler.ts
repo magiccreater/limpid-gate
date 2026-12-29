@@ -107,6 +107,9 @@ async function handle(request: Request, params: { owner: string; repo: string; n
     // Nothing re-checks an open PR when the server's rules change, or when a webhook was missed, so waiting
     // wouldn't help. Catch up now. It only records what GitHub shows, and only for our own page.
     if (!behind || request.headers.get("sec-fetch-site") !== "same-origin") return reply(200, view);
+    // GitHub is failing for this PR: keep the job's backoff, or every refresh would use up one of its attempts.
+    const retryAt = await deps.store.retryAt(behind);
+    if (retryAt && retryAt > new Date()) return reply(200, view);
     const failed = (stage: string) => (e: unknown) => log({ stage, pr: `${behind.owner}/${behind.repo}#${behind.prNumber}`, error: e instanceof Error ? e.message : String(e) });
     await deps.reconcile(behind, CATCH_UP_MS).catch(failed("catch_up"));
     // Reviews this queues wait for the scheduled drain. Starting it here would send the drain secret to an
@@ -145,9 +148,13 @@ async function look(deps: SignoffDeps, repo: SignoffRepo, pull: PullSnapshot, lo
   const policy = revisionPolicy(gatePolicyFor(deps.trusted, deps.reviews), pull);
   const current = await deps.store.currentRevision(repo.githubInstallationId, pull.baseRepoId, pull.number);
   const broken: SignoffView = { ...view, state: "waiting", reasons: [`\`.limpid.yml\` on the base branch is invalid: ${invalid}.`] };
-  if (!current) return { view: invalid === null ? view : broken, ...none };
-  const [owner, name] = current.fullName.split("/");
+  // GitHub's name first: the ledger's is out of date after a rename, and the address bar's can differ in case.
+  const fullName = pull.baseRepoName ?? current?.fullName;
+  if (!fullName) return { view: invalid === null ? view : broken, ...none };
+  const [owner, name] = fullName.split("/");
   const ref: PrRef = { githubInstallationId: repo.githubInstallationId, owner, repo: name, prNumber: pull.number };
+  // Never recorded, e.g. opened before the App was installed.
+  if (!current) return { view: invalid === null ? view : broken, ...none, behind: ref };
   // Only the revision GitHub shows now can be signed: same head, base and rules.
   const expected = invalid === null ? policyVersion(policy) : invalidPolicyVersion(invalid);
   const behind = current.headSha !== pull.headSha || current.baseSha !== pull.baseSha || current.policyVersion !== expected ? ref : null;

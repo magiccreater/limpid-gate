@@ -207,4 +207,28 @@ describe("sign-off (T-013b)", () => {
     expect(deps.reconcile).toHaveBeenCalledTimes(1);
     expect(store.decisions.at(-1)!.decision).toBe("fail");
   });
+
+  it("AC-164: a PR the ledger never recorded is recorded, under GitHub's spelling of the name", async () => {
+    expect(await (await openPage()).json()).toMatchObject({ state: "updating" }); // no name: only in tests
+    expect(deps.reconcile).not.toHaveBeenCalled();
+    pull = { ...pull, baseRepoName: "Acme/Demo" };
+    expect((await (await openPage()).json()).state).toBe("ready");
+    expect(deps.reconcile).toHaveBeenCalledExactlyOnceWith({ ...ref, owner: "Acme", repo: "Demo", prNumber: 7 }, 8_000);
+  });
+
+  it("AC-165: refreshing doesn't hurry a job that is waiting to retry", async () => {
+    await decide();
+    pull = { ...pull, headSha: "c".repeat(40) };
+    const id = await store.enqueueReconcile({ ...ref, prNumber: 7 });
+    const [job] = await store.takeDue(new Date(), new Date(Date.now() + 60_000), 1, [id]);
+    await store.finishJob(job, 1, { retryAt: new Date(Date.now() + 10_000), error: "GitHub 502" });
+    expect((await (await openPage()).json()).state).toBe("updating");
+    expect(deps.reconcile).not.toHaveBeenCalled();
+    vi.useFakeTimers({ now: Date.now() + 11_000 });
+    try {
+      expect((await (await openPage()).json()).state).toBe("ready");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

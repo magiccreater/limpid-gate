@@ -177,6 +177,8 @@ export interface LedgerStore extends GateLedger, ReviewQueue {
    * due now; a leased job keeps its lease and is marked to run again.
    */
   enqueueReconcile(pr: PrRef): Promise<number>;
+  /** When the PR's pending job is next due, or null if it has none. */
+  retryAt(pr: PrRef): Promise<Date | null>;
   /** Queues up to `limit` open PRs with no pending job and none finished since `before`. Returns how many. */
   enqueueRechecks(before: Date, limit: number): Promise<number>;
   /** Records that GitHub shows the PR closed, so it is no longer re-checked. syncRevision opens it again. */
@@ -544,6 +546,13 @@ export class MemoryLedgerStore implements LedgerStore {
     return id;
   }
 
+  async retryAt(pr: PrRef) {
+    const job = this.jobs.find(
+      (j) => j.status === "pending" && j.githubInstallationId === pr.githubInstallationId && j.owner === pr.owner && j.repo === pr.repo && j.prNumber === pr.prNumber,
+    );
+    return job?.nextAttemptAt ?? null;
+  }
+
   async enqueueRechecks(before: Date, limit: number) {
     const due = [...this.prs.values()].flatMap((p) => {
       const rev = this.revisions.find((r) => r.id === p.currentRevision);
@@ -669,6 +678,16 @@ export class PostgresLedgerStore implements LedgerStore {
     });
     check(error, "enqueue reconcile");
     return Number(data);
+  }
+
+  async retryAt(pr: PrRef) {
+    const { data, error } = await this.db
+      .from("reconcile_jobs")
+      .select("next_attempt_at")
+      .match({ github_installation_id: pr.githubInstallationId, owner: pr.owner, repo: pr.repo, pr_number: pr.prNumber, status: "pending" })
+      .maybeSingle();
+    check(error, "read retry time");
+    return data ? new Date((data as { next_attempt_at: string }).next_attempt_at) : null;
   }
 
   async enqueueRechecks(before: Date, limit: number) {

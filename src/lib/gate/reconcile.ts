@@ -21,6 +21,8 @@ export interface PullSnapshot {
   baseSha: string;
   /** GitHub's id of the base repository (the repo the PR targets). */
   baseRepoId: number;
+  /** Its current `owner/name`, spelled as GitHub does. Absent only in tests. */
+  baseRepoName?: string;
   /** `.limpid.yml` at the tip of the base branch. Absent only in tests and offline callers: treated as no file. */
   repoPolicy?: RepoPolicyFile;
 }
