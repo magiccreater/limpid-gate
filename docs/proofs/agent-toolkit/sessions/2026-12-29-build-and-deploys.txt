@@ -1,0 +1,26 @@
+Calls to the aws-amplify skill (version v3) by Claude Code, from its session logs. Times are UTC.
+The requests are shortened, and one AWS account id is removed.
+
+2026-12-09 13:33  Create a new Next.js app "limpid-gate" with Amplify Gen 3 (managed Postgres backend + sign-in) and deploy to preview
+2026-12-10 00:33  How to set secret env vars for the preview environment
+2026-12-13 15:11  How to add a background function that runs as service_role and calls Amazon Bedrock (Converse API)
+2026-12-27 22:07  Hosted sign-in with GitHub for an existing Next.js app, server-side session reading, local stack
+
+First commands after the first call:
+
+2026-12-09 13:40  aws amplifygen3 create --name limpid-gate
+2026-12-09 13:40  aws amplifygen3 deploy
+                  Deployment succeeded! (31s)
+
+$ aws amplifygen3 deployment list --env preview     (run on 2026-12-29; ids and URLs removed; times are NZDT, UTC+13)
+
+ENVIRONMENT  STATUS     CREATED AT
+preview      SUCCEEDED  2026-12-29 14:03 NZDT   (active)
+preview      SUCCEEDED  2026-12-29 14:00 NZDT
+preview      SUCCEEDED  2026-12-28 20:16 NZDT
+preview      SUCCEEDED  2026-12-28 13:05 NZDT
+preview      SUCCEEDED  2026-12-28 12:38 NZDT
+preview      SUCCEEDED  2026-12-14 15:10 NZDT
+preview      SUCCEEDED  2026-12-10 13:57 NZDT
+preview      SUCCEEDED  2026-12-10 03:00 NZDT
+preview      SUCCEEDED  2026-12-10 02:40 NZDT

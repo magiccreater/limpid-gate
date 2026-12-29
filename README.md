@@ -118,7 +118,7 @@ Install the App on the repository you want to protect, open a pull request there
 
 ### Recover from failures (recommended)
 
-GitHub doesn't resend a failed webhook on its own. The `Recover` workflow (`.github/workflows/recover.yml`) runs every 5 minutes, asks GitHub to resend failed deliveries from the last 24 hours, re-checks open pull requests that nothing has checked for an hour, and runs any due jobs. GitHub can start scheduled workflows late. To turn it on:
+GitHub doesn't resend a failed webhook on its own. The `Recover` workflow (`.github/workflows/recover.yml`) runs every hour, asks GitHub to resend failed deliveries from the last 24 hours, re-checks open pull requests that nothing has checked for an hour, and runs any due jobs. GitHub can start scheduled workflows late. Don't run it much more often on Amplify's Basic plan: each run wakes the backend, and at 100 BCU-hours in a month the plan pauses it until the next month. To turn it on:
 
 1. Set `LIMPID_DRAIN_SECRET` (at least 32 random characters) on the app, and add the same value as a repository secret with that name.
 2. Set the repository variable `LIMPID_APP_URL` to your app's URL. Without it the workflow does nothing.

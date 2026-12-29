@@ -2,7 +2,8 @@ import { drainAuth } from "../../../../../lib/server/drain-auth";
 import { ledgerStore } from "../../../../../lib/server/deps";
 
 /** Every open PR is checked against GitHub at least this often, as long as the schedule keeps up. */
-const RECHECK_AFTER_MS = 60 * 60_000;
+// Under the hourly schedule's interval, or a PR finished seconds after one run would miss the next.
+const RECHECK_AFTER_MS = 50 * 60_000;
 /** Per run, so the drains that follow have time to finish them. */
 const RECHECK_LIMIT = 5;
 

@@ -4,7 +4,9 @@ name: Recover
 # Does nothing until the repository variable LIMPID_APP_URL is set.
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    # Hourly on purpose. Each run wakes the backend, which stays awake for 5 minutes after its last request.
+    # Runs every 5 minutes would keep it awake all month: about 365 BCU-hours, and the Basic plan pauses it at 100.
+    - cron: "17 * * * *"
   workflow_dispatch:
 
 permissions: {}
