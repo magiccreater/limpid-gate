@@ -42,11 +42,57 @@ const DEFAULT_UNAVAILABLE = "Couldn't check this pull request. Try again.";
 const DEFAULT_SUBMIT_UNAVAILABLE = "Your sign-off may or may not have been saved. Refresh this page before trying again.";
 const DEFAULT_NOT_FOUND = "No such pull request, Limpid Gate isn't installed there, or your GitHub account can't write to it.";
 
+export interface LoadToken {
+  signal: AbortSignal;
+  isCurrent(): boolean;
+}
+
+/**
+ * Coordinates in-flight GET /signoff loads so a slow earlier reply can never
+ * overwrite a newer load, a sign-out, a sign-off reply, or an unmounted view.
+ */
+export class SignoffLoadGuard {
+  private seq = 0;
+  private controller: AbortController | null = null;
+
+  /** Aborts any in-flight load and returns a token for the new one. */
+  start(): LoadToken {
+    this.cancel();
+    const id = this.seq;
+    const controller = new AbortController();
+    this.controller = controller;
+    return {
+      signal: controller.signal,
+      isCurrent: () => this.seq === id && !controller.signal.aborted,
+    };
+  }
+
+  /**
+   * Aborts any in-flight load and invalidates its reply (e.g. on sign-out,
+   * sign-off, or unmount). Returns the new generation so a POST can detect if
+   * a newer load or sign-out superseded it while in flight.
+   */
+  cancel(): number {
+    this.seq += 1;
+    if (this.controller) {
+      this.controller.abort();
+      this.controller = null;
+    }
+    return this.seq;
+  }
+
+  /** True if no newer load or cancellation happened since `generation`. */
+  isGeneration(generation: number): boolean {
+    return this.seq === generation;
+  }
+}
+
 export async function loadSignoff(
   owner: string,
   repo: string,
   number: string,
   fetcher: typeof fetch = fetch,
+  signal?: AbortSignal,
 ): Promise<SignoffLoadResult> {
   let response: Response;
   try {
@@ -54,6 +100,7 @@ export async function loadSignoff(
       method: "GET",
       credentials: "same-origin",
       cache: "no-store",
+      ...(signal ? { signal } : {}),
     });
   } catch {
     return { kind: "unavailable", message: DEFAULT_UNAVAILABLE };
