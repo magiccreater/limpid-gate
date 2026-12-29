@@ -9,6 +9,8 @@ Owners follow the table in `AGENTS.md`. Exit checks come from the plan's schedul
 - [ ] T-013 · Sign-in, install flow and `.limpid.yml` policy loading · Claude (backend), Gemini (screens) · since 2026-12-27 · Merged: policy loading (#32), follow-ups (#33), sign-off backend (#35). Screens (#37), GitHub sign-in (#38). Follow-ups #39–#41, #43, #44 and #47. Deployed to preview; sign-in works there. Left: a full sign-off on preview, which needs two passing live reviews. Exit: a friend installs it on their repo without help; record the install time for the article.
 - [ ] T-023 · Verify preview security, scheduled drain, failed delivery recovery and release evidence · Claude · Code merged in #31, #42 and #45 (hourly, because Amplify Basic pauses a backend after 100 BCU-hours a month) and deployed to preview. Left: set `LIMPID_DRAIN_SECRET` and `LIMPID_APP_URL`, and check it live. Wait until live reviews work: turning it on re-checks demos #5–#7.
 
+- [ ] T-027 · Weak-crypto gate rule: MD5, SHA-1, hard-coded keys block the merge; RSA, ECC/DH warn by default · `src/lib/scanner/weak-crypto.ts`, `src/lib/gate/`, `src/lib/review/scan-evidence.ts` · Claude · since 2026-12-29 · Jira LAW-25. PR open for review; touches Gemini's scanner and the shared contracts. Target merge before the Jan 9 freeze.
+
 ## Blocked
 
 - [ ] T-022 · Live check of grounded findings · Claude · Re-run demos #5–#7. Blocked: AWS refuses every Bedrock call from the account (Error 002) since 2026-12-19; support case open.

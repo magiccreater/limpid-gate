@@ -1,0 +1,27 @@
+diff --git a/src/receipt.ts b/src/receipt.ts
+new file mode 100644
+index 0000000..9d0e4f1
+--- /dev/null
++++ b/src/receipt.ts
+@@ -0,0 +1,21 @@
++import { createCipheriv, createHash, randomBytes } from "node:crypto";
++import { type LineItem, sumCents } from "./index";
++
++// Partner key exchange moved to hybrid X25519+ML-KEM-768 in the partner gateway; no RSA or SHA-1 here.
++
++export function receiptId(items: readonly LineItem[]): string {
++  return createHash("sha256").update(JSON.stringify(items)).digest("hex");
++}
++
++export function receiptChecksum(body: string): string {
++  return createHash("sha256").update(body).digest("hex");
++}
++
++export function encryptReceipt(items: readonly LineItem[], key: Buffer = receiptKey()): Buffer {
++  const iv = randomBytes(12);
++  const cipher = createCipheriv("aes-256-gcm", key, iv);
++  const body = JSON.stringify({ total: sumCents(items) });
++  return Buffer.concat([iv, cipher.update(body, "utf8"), cipher.final(), cipher.getAuthTag()]);
++}
++
++const receiptKey = () => Buffer.from(process.env.RECEIPT_KEY ?? "", "base64");

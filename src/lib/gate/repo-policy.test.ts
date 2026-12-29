@@ -45,7 +45,7 @@ human_signoff: true
     const example = /```yaml\n(version: 1[\s\S]*?)```/.exec(readFileSync(join(__dirname, "../../../README.md"), "utf8"))?.[1];
     expect(example && parseRepoPolicy(example)).toEqual({
       kind: "ok",
-      policy: { requiredCiChecks: ["test", "lint"], author: "anthropic", minModelFamilies: 2, riskyPatterns: "block", humanSignoff: false },
+      policy: { requiredCiChecks: ["test", "lint"], author: "anthropic", minModelFamilies: 2, riskyPatterns: "block", weakCrypto: "block", quantumCrypto: "warn", humanSignoff: false },
     });
   });
 

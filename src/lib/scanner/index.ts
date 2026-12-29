@@ -1,6 +1,7 @@
 import type { ScanDiff, ScanFinding, ScanResult } from "../contracts";
+import { scanWeakCrypto } from "./weak-crypto";
 
-export const SCANNER_VERSION = "1.1.0";
+export const SCANNER_VERSION = "1.2.0";
 
 const MAX_PATTERN_LINE_LENGTH = 8192;
 
@@ -95,6 +96,7 @@ function scanAddedLine(
 ): { sawAwsAccessKey: boolean } {
   let sawSpecificSecret = false;
   let sawAwsAccessKey = false;
+  const secretsBefore = findings.length;
 
   const awsKeyMatch = AWS_ACCESS_KEY_RE.exec(addedText);
   if (awsKeyMatch) {
@@ -203,6 +205,10 @@ function scanAddedLine(
   if (secretsOnly) {
     return { sawAwsAccessKey };
   }
+
+  // Weak or quantum-vulnerable crypto (T-027). Blocking per finding; GatePolicy.weakCrypto and
+  // GatePolicy.quantumCrypto decide block or warn.
+  findings.push(...scanWeakCrypto(filePath, lineNumber, addedText, findings.length > secretsBefore));
 
   // Risky patterns (non-blocking by default)
   if (hasSqlInjection(addedText)) {
