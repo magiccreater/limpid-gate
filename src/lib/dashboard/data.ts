@@ -1,4 +1,4 @@
-import { WEAK_CRYPTO_SOURCE } from "../contracts";
+import { QUANTUM_CRYPTO_SOURCE, WEAK_CRYPTO_SOURCE } from "../contracts";
 import { modelFamilyOf } from "../models/registry";
 import { REVIEWER_ALLOW_LIST } from "../review/allowlist";
 
@@ -156,7 +156,10 @@ function label(e: EvidenceRow) {
   }
   if (e.kind === "ci_check") return e.producer_app_id === 15368 ? "GitHub Actions" : "CI check";
   if (e.kind === "secret_scan") return "Secret scan";
-  if (e.kind === "pattern_scan") return e.source === WEAK_CRYPTO_SOURCE ? "Weak-crypto scan" : "Pattern scan";
+  if (e.kind === "pattern_scan") {
+    if (e.source === WEAK_CRYPTO_SOURCE) return "Weak-crypto scan";
+    return e.source === QUANTUM_CRYPTO_SOURCE ? "Quantum-vulnerable crypto scan" : "Pattern scan";
+  }
   return "External review";
 }
 

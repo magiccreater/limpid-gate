@@ -31,8 +31,10 @@ export interface RepoPolicy {
   author?: ModelFamily | "human";
   minModelFamilies?: number;
   riskyPatterns?: "warn" | "block";
-  /** RSA, elliptic-curve, MD5, SHA-1 and hard-coded keys (T-027). Can raise the server's setting, never lower it. */
+  /** MD5, SHA-1 and hard-coded keys (T-027). Can raise the server's setting, never lower it. */
   weakCrypto?: "warn" | "block";
+  /** RSA, elliptic-curve and Diffie-Hellman (T-027). Can raise the server's setting, never lower it. */
+  quantumCrypto?: "warn" | "block";
   humanSignoff?: boolean;
 }
 
@@ -81,7 +83,7 @@ function read(text: string): RepoPolicy {
     policy.minModelFamilies = min;
   }
   if (root.scans !== undefined) {
-    const scans = fields(root.scans, "scans", ["risky_patterns", "weak_crypto"]);
+    const scans = fields(root.scans, "scans", ["risky_patterns", "weak_crypto", "quantum_crypto"]);
     if (scans.risky_patterns !== undefined) {
       if (scans.risky_patterns !== "warn" && scans.risky_patterns !== "block") throw new PolicyError("scans.risky_patterns must be warn or block");
       policy.riskyPatterns = scans.risky_patterns;
@@ -89,6 +91,10 @@ function read(text: string): RepoPolicy {
     if (scans.weak_crypto !== undefined) {
       if (scans.weak_crypto !== "warn" && scans.weak_crypto !== "block") throw new PolicyError("scans.weak_crypto must be warn or block");
       policy.weakCrypto = scans.weak_crypto;
+    }
+    if (scans.quantum_crypto !== undefined) {
+      if (scans.quantum_crypto !== "warn" && scans.quantum_crypto !== "block") throw new PolicyError("scans.quantum_crypto must be warn or block");
+      policy.quantumCrypto = scans.quantum_crypto;
     }
   }
   if (root.human_signoff !== undefined) {

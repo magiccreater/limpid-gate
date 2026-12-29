@@ -1,7 +1,8 @@
 /**
  * Weak-crypto rules (T-027): added lines that use cryptography a large quantum computer breaks (RSA,
  * elliptic-curve and Diffie-Hellman key exchange and signatures) or that is already broken (MD5, SHA-1), and
- * keys written into the code.
+ * keys written into the code. The quantum-vulnerable ones get their own category, `quantum_crypto`, because the
+ * gate only warns about them by default; the rest are `weak_crypto` and block.
  *
  * Pattern-based and pure, like the rest of the scanner: no I/O, no clock, and every expression is linear-time
  * (no nested quantifiers), so a long minified line can't stall the scan. To keep false positives low they match
@@ -131,23 +132,27 @@ const PLACEHOLDER_RE = /^(?:your[_-]|example|changeme|placeholder|replace[_-]?me
 
 const RULES = {
   rsa: {
+    category: "quantum_crypto",
     ruleId: "crypto/rsa",
     severity: "high",
     message:
       "RSA key exchange, encryption or signature added. A large quantum computer breaks RSA (Shor's algorithm), and data recorded today can be decrypted later. For key exchange use ML-KEM-768 (FIPS 203), ideally as hybrid X25519+ML-KEM-768; for signatures plan ML-DSA (FIPS 204), and keep the algorithm configurable.",
   },
   ecc: {
+    category: "quantum_crypto",
     ruleId: "crypto/ecc",
     severity: "high",
     message:
       "Elliptic-curve or Diffie-Hellman key exchange or signature added (ECDH, ECDSA, X25519, Ed25519, DH). A large quantum computer breaks these (Shor's algorithm). For key exchange use hybrid X25519+ML-KEM-768 (FIPS 203), not X25519 alone; for signatures plan ML-DSA (FIPS 204), and keep the algorithm configurable.",
   },
   md5: {
+    category: "weak_crypto",
     ruleId: "crypto/md5",
     severity: "high",
     message: "MD5 hash added. MD5 collisions are practical, so it can't protect integrity or passwords. Use SHA-256 or SHA-3; for passwords use Argon2id, scrypt or bcrypt.",
   },
   sha1: {
+    category: "weak_crypto",
     ruleId: "crypto/sha1",
     severity: "high",
     message: "SHA-1 hash added. SHA-1 collisions are practical (SHAttered, 2017). Use SHA-256 or SHA-3; for passwords use Argon2id, scrypt or bcrypt. HMAC-SHA1 is not flagged.",
@@ -171,7 +176,7 @@ export function scanWeakCrypto(filePath: string, line: number | null, text: stri
   if (text.length > MAX_LINE_LENGTH || isProse(filePath) || COMMENT_LINE_RE.test(text)) return [];
   const findings: ScanFinding[] = [];
   const add = (rule: (typeof RULES)[keyof typeof RULES]) =>
-    findings.push({ category: "weak_crypto", severity: rule.severity, filePath, line, ruleId: rule.ruleId, message: rule.message, blocking: true });
+    findings.push({ category: rule.category, severity: rule.severity, filePath, line, ruleId: rule.ruleId, message: rule.message, blocking: true });
 
   // Exemptions look at code only; the rules themselves still see the whole line.
   const code = codeOnly(filePath, text);

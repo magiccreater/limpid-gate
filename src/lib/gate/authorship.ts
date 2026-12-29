@@ -40,10 +40,17 @@ export function resolveAuthor(pull: PullSnapshot): ModelFamily | "human" | null 
 
 const STRICTNESS = { off: 0, warn: 1, block: 2 } as const;
 
-/** The stricter of the server's and the file's weak-crypto setting; absent when neither sets one. */
-function stricterWeakCrypto(server: GatePolicy["weakCrypto"], file: "warn" | "block" | undefined): GatePolicy["weakCrypto"] {
+type CryptoSetting = GatePolicy["weakCrypto"];
+
+/** The stricter of the server's and the file's setting for a crypto scan; absent when neither sets one. */
+function stricterCrypto(server: CryptoSetting, file: "warn" | "block" | undefined): CryptoSetting {
   if (file === undefined) return server;
   return server !== undefined && STRICTNESS[server] >= STRICTNESS[file] ? server : file;
+}
+
+/** `{ [key]: value }`, or nothing when there is no value, so an unset scan stays out of the policy. */
+function setting(key: "weakCrypto" | "quantumCrypto", value: CryptoSetting): Partial<GatePolicy> {
+  return value === undefined ? {} : { [key]: value };
 }
 
 /** Resolve on every GitHub snapshot, including retries after a push. */
@@ -54,7 +61,8 @@ export function revisionPolicy(configured: GatePolicy, pull: PullSnapshot): Gate
     ...(file.requiredCiChecks ? { requiredCiChecks: file.requiredCiChecks.map((name) => ({ appId: GITHUB_ACTIONS_APP_ID, name })) } : {}),
     // From here on a file can only add to what the server requires.
     patternScan: file.riskyPatterns === "block" ? "block" : configured.patternScan,
-    ...(stricterWeakCrypto(configured.weakCrypto, file.weakCrypto) !== undefined ? { weakCrypto: stricterWeakCrypto(configured.weakCrypto, file.weakCrypto) } : {}),
+    ...setting("weakCrypto", stricterCrypto(configured.weakCrypto, file.weakCrypto)),
+    ...setting("quantumCrypto", stricterCrypto(configured.quantumCrypto, file.quantumCrypto)),
     minModelFamilies: Math.max(configured.minModelFamilies, file.minModelFamilies ?? 0),
     humanSignoff: configured.humanSignoff || file.humanSignoff === true,
   };

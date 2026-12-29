@@ -16,7 +16,8 @@ export type FindingCategory =
   | "unsafe_eval"
   | "prompt_injection"
   | "lockfile_change"
-  | "weak_crypto";
+  | "weak_crypto"
+  | "quantum_crypto";
 
 export interface ScanFinding {
   category: FindingCategory;
@@ -140,6 +141,8 @@ export type DetectAuthorFamilyHint = (input: AuthorHintInput) => AuthorFamilyHin
 
 /** The evidence source of the weak-crypto scan: its own `pattern_scan` stream, judged by `GatePolicy.weakCrypto`. */
 export const WEAK_CRYPTO_SOURCE = "limpid-crypto";
+/** The evidence source of the quantum-vulnerable crypto scan (RSA, elliptic-curve, Diffie-Hellman), judged by `GatePolicy.quantumCrypto`. */
+export const QUANTUM_CRYPTO_SOURCE = "limpid-quantum";
 
 export type EvidenceKind =
   | "ci_check"
@@ -178,11 +181,16 @@ export interface GatePolicy {
   /** "block": a blocking pattern finding fails the gate. "warn": shown, never blocks. */
   patternScan: "block" | "warn" | "off";
   /**
-   * Weak or quantum-vulnerable cryptography in added lines (RSA, elliptic-curve and Diffie-Hellman, MD5, SHA-1,
-   * hard-coded keys), recorded as the `pattern_scan` stream from WEAK_CRYPTO_SOURCE. "block": a finding fails the
+   * Broken cryptography in added lines (MD5, SHA-1, hard-coded keys), recorded as the `pattern_scan` stream from WEAK_CRYPTO_SOURCE. "block": a finding fails the
    * gate. "warn": shown, never blocks. Absent means "off", so older policies keep their version.
    */
   weakCrypto?: "block" | "warn" | "off";
+  /**
+   * Quantum-vulnerable cryptography in added lines (RSA, elliptic-curve and Diffie-Hellman), recorded as the
+   * `pattern_scan` stream from QUANTUM_CRYPTO_SOURCE. Same values as `weakCrypto`; the server sets "warn", because
+   * ordinary code (an RS256 token, an Ed25519 key) still needs these. Absent means "off".
+   */
+  quantumCrypto?: "block" | "warn" | "off";
   /** Distinct model families whose latest review must pass. 0 turns model review off. */
   minModelFamilies: number;
   /**

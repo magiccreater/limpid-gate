@@ -63,9 +63,9 @@ describe("weak-crypto rules (T-027)", () => {
     expect(rules(path, line)).toContain(ruleId);
   });
 
-  it("AC-001: every finding blocks, names the rule and suggests a replacement", () => {
+  it("AC-001: every finding is marked blocking, names the rule and suggests a replacement", () => {
     const [rsa] = scanWeakCrypto("a.ts", 7, `generateKeyPairSync("rsa", {})`, false);
-    expect(rsa).toMatchObject({ category: "weak_crypto", severity: "high", filePath: "a.ts", line: 7, ruleId: "crypto/rsa", blocking: true });
+    expect(rsa).toMatchObject({ category: "quantum_crypto", severity: "high", filePath: "a.ts", line: 7, ruleId: "crypto/rsa", blocking: true });
     expect(rsa.message).toMatch(/ML-KEM-768/);
     expect(scanWeakCrypto("a.ts", 1, "const ecdh = crypto.createECDH('prime256v1');", false)[0].message).toMatch(/X25519\+ML-KEM-768/);
     expect(scanWeakCrypto("a.ts", 1, `createHash("md5")`, false)[0].message).toMatch(/SHA-256/);
@@ -127,7 +127,7 @@ describe("weak-crypto rules (T-027)", () => {
       "@@ -1,0 +1,1 @@",
       `+  "createHash(\\"md5\\")": "1.0.0",`,
     ].join("\n");
-    expect(scanDiff(diff).findings.filter((f) => f.category === "weak_crypto")).toEqual([]);
+    expect(scanDiff(diff).findings.filter((f) => f.ruleId.startsWith("crypto/"))).toEqual([]);
   });
 
   it("AC-003: a key the secret rules already caught isn't reported twice, and key values are redacted", () => {
@@ -139,6 +139,15 @@ describe("weak-crypto rules (T-027)", () => {
     ]);
     expect(JSON.stringify(result)).not.toContain(key);
     expect(result.findings[1].message).toContain("Zm9v…");
+  });
+
+  it("AC-014: RSA and elliptic-curve findings are quantum_crypto; MD5, SHA-1 and hard-coded keys are weak_crypto", () => {
+    const category = (line: string) => scanWeakCrypto("src/a.ts", 1, line, false).map((f) => f.category);
+    expect(category(`generateKeyPairSync("rsa", {})`)).toEqual(["quantum_crypto"]);
+    expect(category(`jwt.sign(claims, key, { algorithm: "ES256" })`)).toEqual(["quantum_crypto"]);
+    expect(category(`createHash("md5")`)).toEqual(["weak_crypto"]);
+    expect(category(`createHash("sha1")`)).toEqual(["weak_crypto"]);
+    expect(category(`const encryptionKey = "Zm9vYmFyYmF6cXV4cXV1eHh5eg==";`)).toEqual(["weak_crypto"]);
   });
 
   it("AC-004: one line can raise several rules, each once", () => {
@@ -160,7 +169,7 @@ describe("weak-crypto rules (T-027)", () => {
   it("AC-010: the demo diff is caught line by line and the fixed version is clean", () => {
     const weak = scanDiff(fixture("demo-weak-crypto.diff"));
     expect(weak.scannerVersion).toBe(SCANNER_VERSION);
-    expect(weak.findings.filter((f) => f.category === "weak_crypto").map((f) => [f.ruleId, f.filePath, f.line])).toEqual([
+    expect(weak.findings.filter((f) => f.ruleId.startsWith("crypto/")).map((f) => [f.ruleId, f.filePath, f.line])).toEqual([
       ["crypto/rsa", "src/receipt.ts", 5],
       ["crypto/md5", "src/receipt.ts", 8],
       ["crypto/sha1", "src/receipt.ts", 12],

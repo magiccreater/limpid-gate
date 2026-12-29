@@ -206,7 +206,8 @@ function scanAddedLine(
     return { sawAwsAccessKey };
   }
 
-  // Weak or quantum-vulnerable crypto (T-027). Blocking per finding; GatePolicy.weakCrypto decides block or warn.
+  // Weak or quantum-vulnerable crypto (T-027). Blocking per finding; GatePolicy.weakCrypto and
+  // GatePolicy.quantumCrypto decide block or warn.
   findings.push(...scanWeakCrypto(filePath, lineNumber, addedText, findings.length > secretsBefore));
 
   // Risky patterns (non-blocking by default)

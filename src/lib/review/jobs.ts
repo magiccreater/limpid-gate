@@ -25,7 +25,7 @@ import { buildReviewPrompt } from "./prompt";
 import { MAX_OUTPUT_TOKENS } from "./reviewer";
 import { runModelReviews } from "./run";
 import { recordScanEvidence, SCANNER_SOURCE } from "./scan-evidence";
-import { WEAK_CRYPTO_SOURCE } from "../contracts";
+import { QUANTUM_CRYPTO_SOURCE, WEAK_CRYPTO_SOURCE } from "../contracts";
 import type { ReviewModel, Reviewer } from "./types";
 
 /** How long a runner holds a review job. */
@@ -123,7 +123,7 @@ async function reviewRevision(deps: ReviewRunnerDeps, job: ReviewJob, deadline: 
   if (diff === null) {
     // GitHub can't give us the diff (too large): nothing can vouch for it, so the scan and every review fail.
     const reason = "GitHub could not provide this diff (too large to generate). Split the pull request or get a human review.";
-    for (const [kind, source] of [["secret_scan", SCANNER_SOURCE], ["pattern_scan", SCANNER_SOURCE], ["pattern_scan", WEAK_CRYPTO_SOURCE]] as const) {
+    for (const [kind, source] of [["secret_scan", SCANNER_SOURCE], ["pattern_scan", SCANNER_SOURCE], ["pattern_scan", WEAK_CRYPTO_SOURCE], ["pattern_scan", QUANTUM_CRYPTO_SOURCE]] as const) {
       guard();
       const { evidenceId } = await store.startAttempt(job.revisionId, kind, source);
       guard();

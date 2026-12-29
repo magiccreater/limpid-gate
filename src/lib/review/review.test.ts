@@ -287,6 +287,7 @@ describe("scan evidence (T-008)", () => {
       ["secret_scan", SCANNER_SOURCE, "fail", 1],
       ["pattern_scan", SCANNER_SOURCE, "pass", 0],
       ["pattern_scan", "limpid-crypto", "pass", 0],
+      ["pattern_scan", "limpid-quantum", "pass", 0],
     ]);
 
     for (const clean of [V1, V3]) {

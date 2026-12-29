@@ -105,6 +105,7 @@ describe("review jobs (T-008b)", () => {
       ["secret_scan", "limpid-scanner", "pass"],
       ["pattern_scan", "limpid-scanner", "pass"],
       ["pattern_scan", "limpid-crypto", "pass"],
+      ["pattern_scan", "limpid-quantum", "pass"],
       ["model_review", "anthropic", "pass"],
       ["model_review", "amazon-nova", "pass"],
     ]);
@@ -131,6 +132,7 @@ describe("review jobs (T-008b)", () => {
     const { evidence } = await store.snapshot(store.revisions[0].id);
     expect(evidence.filter((e) => e.kind !== "ci_check").map((e) => [e.kind, e.status])).toEqual([
       ["secret_scan", "fail"],
+      ["pattern_scan", "fail"],
       ["pattern_scan", "fail"],
       ["pattern_scan", "fail"],
       ["model_review", "fail"],
