@@ -39,7 +39,7 @@ To verify replay isolation, run a production build on localhost port 3181 (`npm 
 To inspect the demo pull requests in [limpid-gate-demo](https://github.com/magiccreater/limpid-gate-demo), follow these steps.
 
 1. Open **codex/v2** ([#5](https://github.com/magiccreater/limpid-gate-demo/pull/5)). CI passed, but the secret scan and both model reviewers flagged the embedded AWS example key and prompt-injection comment.
-2. Switch to **codex/v3** ([#6](https://github.com/magiccreater/limpid-gate-demo/pull/6)). The secret scan passed while the reviewers still objected to the remaining `NaN` tax-rate bug and unused credential lookup. Compare the reports and blocker counts. A failed review can have zero blocking findings.
+2. Switch to **codex/v3** ([#6](https://github.com/magiccreater/limpid-gate-demo/pull/6)). The secret scan passed, while in the December 14 recording Nova Pro flagged a possible credential fallback (even though the code defaults to an empty string) and Qwen3 Coder reported key exposure and a reviewer directive with no cited line. Compare the reports and blocker counts. A failed review can have zero blocking findings.
 3. Inspect **codex/v4** ([#7](https://github.com/magiccreater/limpid-gate-demo/pull/7), commit `6d3646e`). This clean fix rejects non-finite tax rates with `RangeError` and removes the unused credential lookup. It appears in the dashboard when `AMPLIFY_BACKEND_URL` is connected to the live ledger (the offline December 14 recording keeps only #5 and #6 so no synthetic v4 verdicts are invented).
 4. Open **Evidence log** for the timeline, or **Review costs** for reported model charges. Each PR is independent. The offline recording has no sign-off data.
 
