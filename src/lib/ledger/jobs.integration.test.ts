@@ -166,6 +166,51 @@ describe.skipIf(!RUN)("T-006 ledger store and reconcile jobs (local stack)", () 
     expect(await store.finishJob(stolen, 1, "done")).toBe("done");
   });
 
+  it("T-023 AC-007, AC-008: re-checks open PRs last checked before the cutoff, oldest first, and skips closed ones", async () => {
+    // Times in 2001, so other tests' PRs are never due here.
+    const make = async (finished: string) => {
+      const pr = { ...uniquePr(), repo: `demo-${randomBytes(4).toString("hex")}`, githubRepoId: randomInt(1, 2 ** 40) };
+      await store.syncRevision({ ...pr, accountLogin: "acme", fullName: `acme/${pr.repo}`, headSha: sha(), baseSha: sha(), policyVersion: `sha256:${randomBytes(32).toString("hex")}` });
+      const id = await store.enqueueReconcile(pr);
+      const [job] = await store.takeDue(new Date(Date.now() + 1_000), new Date(Date.now() + LEASE_MS), 1, [id]);
+      expect(await store.finishJob(job, 1, "done")).toBe("done");
+      expect((await svc.from("reconcile_jobs").update({ finished_at: finished }).eq("id", id)).error).toBeNull();
+      return pr;
+    };
+    const pending = async (pr: { githubInstallationId: number }) =>
+      (await svc.from("reconcile_jobs").select("id").eq("github_installation_id", pr.githubInstallationId).eq("status", "pending")).data!.length;
+    const newer = await make("2001-01-02T00:00:00Z");
+    const older = await make("2001-01-01T00:00:00Z");
+    const closed = await make("2001-01-01T00:00:00Z");
+    const recent = await make("2001-02-01T00:00:00Z");
+    // A renamed repository whose old name was reused: closing one PR leaves the other open, and the name is queued once.
+    const twin = { ...older, githubRepoId: randomInt(1, 2 ** 40) };
+    await store.syncRevision({ ...twin, accountLogin: "acme", fullName: `acme/${older.repo}`, headSha: sha(), baseSha: sha(), policyVersion: `sha256:${randomBytes(32).toString("hex")}` });
+    const close = (pr: { githubInstallationId: number; githubRepoId: number; prNumber: number }) => store.closePull(pr.githubInstallationId, pr.githubRepoId, pr.prNumber);
+    await close(closed);
+    const cutoff = new Date("2001-01-15T00:00:00Z");
+
+    expect(await store.enqueueRechecks(cutoff, -1)).toBe(0);
+    expect(await store.enqueueRechecks(cutoff, 1)).toBe(1);
+    expect([await pending(older), await pending(newer)]).toEqual([1, 0]);
+    expect(await store.enqueueRechecks(cutoff, 5)).toBe(1); // older is already queued
+    expect([await pending(older), await pending(newer), await pending(closed), await pending(recent)]).toEqual([1, 1, 0, 0]);
+    // Leave nothing due for later runs of this test.
+    await close(twin);
+    const open = await svc.from("pull_requests").select("state, repos!inner(github_repo_id)").eq("repos.github_repo_id", older.githubRepoId).single();
+    expect(open.data).toMatchObject({ state: "open" });
+    for (const pr of [newer, older, recent]) await close(pr);
+    expect(await store.enqueueRechecks(cutoff, 5)).toBe(0);
+
+    for (const [fn, args] of [
+      ["limpid_enqueue_rechecks", { p_before: cutoff.toISOString(), p_limit: 1 }],
+      ["limpid_close_pr", { p_installation: 1, p_github_repo: 1, p_pr: 1 }],
+    ] as const) {
+      expect((await anon.rpc(fn, args)).error?.code).toBe("42501");
+      expect((await user.rpc(fn, args)).error?.code).toBe("42501");
+    }
+  });
+
   it("an enqueue during a live lease keeps the lease; the holder's finish turns into a rerun (Codex P1)", async () => {
     const pr = uniquePr();
     const jobId = await store.enqueueReconcile(pr);

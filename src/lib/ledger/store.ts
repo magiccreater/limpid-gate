@@ -177,6 +177,10 @@ export interface LedgerStore extends GateLedger, ReviewQueue {
    * due now; a leased job keeps its lease and is marked to run again.
    */
   enqueueReconcile(pr: PrRef): Promise<number>;
+  /** Queues up to `limit` open PRs with no pending job and none finished since `before`. Returns how many. */
+  enqueueRechecks(before: Date, limit: number): Promise<number>;
+  /** Records that GitHub shows the PR closed, so it is no longer re-checked. syncRevision opens it again. */
+  closePull(githubInstallationId: number, githubRepoId: number, prNumber: number): Promise<void>;
   /**
    * Leases pending jobs that are due and not leased (or whose lease has
    * expired), only `ids` when given. A parallel run skips them.
@@ -212,6 +216,7 @@ interface MemJob extends PrRef {
   leaseToken: string | null;
   rerun: boolean;
   lastError: string | null;
+  finishedAt: Date | null;
 }
 
 interface MemEvidence {
@@ -248,7 +253,7 @@ function toEvidence(e: { kind: EvidenceKind; source: string; producerAppId: numb
 export class MemoryLedgerStore implements LedgerStore {
   deliveries = new Map<string, MemDelivery>();
   jobs: MemJob[] = [];
-  prs = new Map<string, { id: number; version: number; currentRevision: number | null }>();
+  prs = new Map<string, { id: number; version: number; currentRevision: number | null; createdAt: Date; closed?: boolean }>();
   revisions: (RevisionInput & { id: number; prId: number; createdAt: Date })[] = [];
   evidence: MemEvidence[] = [];
   decisions: { revisionId: number; decision: GateResult["decision"]; reasons: string[] }[] = [];
@@ -271,7 +276,7 @@ export class MemoryLedgerStore implements LedgerStore {
 
   async syncRevision(input: RevisionInput) {
     const prKey = `${input.githubInstallationId}:${input.githubRepoId}:${input.prNumber}`;
-    if (!this.prs.has(prKey)) this.prs.set(prKey, { id: this.nextRow++, version: 0, currentRevision: null });
+    if (!this.prs.has(prKey)) this.prs.set(prKey, { id: this.nextRow++, version: 0, currentRevision: null, createdAt: this.clock() });
     const pr = this.prs.get(prKey)!;
     // Reuse the current revision only if it is this tuple; a tuple that was current before gets a new generation,
     // so its old evidence and sign-offs don't come back.
@@ -283,6 +288,7 @@ export class MemoryLedgerStore implements LedgerStore {
       this.revisions.push(rev);
     }
     pr.currentRevision = rev.id;
+    pr.closed = false;
     const earlier = this.revisions.some((r) => r.prId === pr.id && r.headSha === input.headSha && r.id < rev!.id);
     return { revisionId: rev.id, prId: pr.id, eligibleSince: earlier ? rev.createdAt : null };
   }
@@ -534,8 +540,31 @@ export class MemoryLedgerStore implements LedgerStore {
       return existing.id;
     }
     const id = this.nextId++;
-    this.jobs.push({ ...pr, id, status: "pending", attempts: 0, nextAttemptAt: new Date(0), leaseUntil: null, leaseToken: null, rerun: false, lastError: null });
+    this.jobs.push({ ...pr, id, status: "pending", attempts: 0, nextAttemptAt: new Date(0), leaseUntil: null, leaseToken: null, rerun: false, lastError: null, finishedAt: null });
     return id;
+  }
+
+  async enqueueRechecks(before: Date, limit: number) {
+    const due = [...this.prs.values()].flatMap((p) => {
+      const rev = this.revisions.find((r) => r.id === p.currentRevision);
+      if (!rev || p.closed) return [];
+      const [owner, repo] = rev.fullName.split("/");
+      const jobs = this.jobs.filter((j) => j.githubInstallationId === rev.githubInstallationId && j.owner === owner && j.repo === repo && j.prNumber === rev.prNumber);
+      const finished = jobs.flatMap((j) => (j.finishedAt ? [j.finishedAt.getTime()] : []));
+      const last = finished.length ? Math.max(...finished) : p.createdAt.getTime();
+      if (jobs.some((j) => j.status === "pending") || last >= before.getTime()) return [];
+      return [{ last, pr: { githubInstallationId: rev.githubInstallationId, owner, repo, prNumber: rev.prNumber } }];
+    });
+    due.sort((a, b) => a.last - b.last);
+    const names = new Map(due.map((d) => [`${d.pr.githubInstallationId}:${d.pr.owner}/${d.pr.repo}#${d.pr.prNumber}`, d.pr]));
+    const queued = [...names.values()].slice(0, Math.max(0, limit));
+    for (const pr of queued) await this.enqueueReconcile(pr);
+    return queued.length;
+  }
+
+  async closePull(githubInstallationId: number, githubRepoId: number, prNumber: number) {
+    const pr = this.prs.get(`${githubInstallationId}:${githubRepoId}:${prNumber}`);
+    if (pr) pr.closed = true;
   }
 
   async takeDue(now: Date, leaseUntil: Date, limit: number, ids?: number[]) {
@@ -575,11 +604,13 @@ export class MemoryLedgerStore implements LedgerStore {
     j.attempts = attempts;
     if (outcome === "done") {
       j.status = "done";
+      j.finishedAt = new Date();
       j.lastError = null;
       return "done";
     }
     if ("dead" in outcome) {
       j.status = "dead";
+      j.finishedAt = new Date();
       j.lastError = clip(outcome.dead);
       return "dead";
     }
@@ -638,6 +669,17 @@ export class PostgresLedgerStore implements LedgerStore {
     });
     check(error, "enqueue reconcile");
     return Number(data);
+  }
+
+  async enqueueRechecks(before: Date, limit: number) {
+    const { data, error } = await this.db.rpc("limpid_enqueue_rechecks", { p_before: before.toISOString(), p_limit: limit });
+    check(error, "enqueue re-checks");
+    return Number(data);
+  }
+
+  async closePull(githubInstallationId: number, githubRepoId: number, prNumber: number) {
+    const { error } = await this.db.rpc("limpid_close_pr", { p_installation: githubInstallationId, p_github_repo: githubRepoId, p_pr: prNumber });
+    check(error, "close pull request");
   }
 
   async takeDue(now: Date, leaseUntil: Date, limit: number, ids?: number[]) {
