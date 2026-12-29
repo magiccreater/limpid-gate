@@ -31,6 +31,8 @@ export interface RepoPolicy {
   author?: ModelFamily | "human";
   minModelFamilies?: number;
   riskyPatterns?: "warn" | "block";
+  /** RSA, elliptic-curve, MD5, SHA-1 and hard-coded keys (T-026). Can raise the server's setting, never lower it. */
+  weakCrypto?: "warn" | "block";
   humanSignoff?: boolean;
 }
 
@@ -79,9 +81,15 @@ function read(text: string): RepoPolicy {
     policy.minModelFamilies = min;
   }
   if (root.scans !== undefined) {
-    const patterns = fields(root.scans, "scans", ["risky_patterns"]).risky_patterns;
-    if (patterns !== "warn" && patterns !== "block") throw new PolicyError("scans.risky_patterns must be warn or block");
-    policy.riskyPatterns = patterns;
+    const scans = fields(root.scans, "scans", ["risky_patterns", "weak_crypto"]);
+    if (scans.risky_patterns !== undefined) {
+      if (scans.risky_patterns !== "warn" && scans.risky_patterns !== "block") throw new PolicyError("scans.risky_patterns must be warn or block");
+      policy.riskyPatterns = scans.risky_patterns;
+    }
+    if (scans.weak_crypto !== undefined) {
+      if (scans.weak_crypto !== "warn" && scans.weak_crypto !== "block") throw new PolicyError("scans.weak_crypto must be warn or block");
+      policy.weakCrypto = scans.weak_crypto;
+    }
   }
   if (root.human_signoff !== undefined) {
     if (typeof root.human_signoff !== "boolean") throw new PolicyError("human_signoff must be true or false");

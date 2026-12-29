@@ -23,6 +23,7 @@ Any new push or policy change makes the old proof **stale**. The ledger retains 
 | `limpid/gate` check run decided from trusted CI checks, pinned by producer app id and head commit | Working |
 | GitHub refuses the merge while `limpid/gate` is pending | Proven on [limpid-gate-demo](https://github.com/magiccreater/limpid-gate-demo): merge refused with HTTP 405, gate pending 3.9 s and 4.8 s after a push ([records](docs/proofs/)) |
 | Deterministic diff scanner (secrets, prompt-injection markers, risky patterns) | Working, unit-tested |
+| Weak-crypto scan: RSA, elliptic-curve and Diffie-Hellman, MD5, SHA-1 and hard-coded keys block the merge, with a post-quantum replacement for each (T-026) | Working, unit-tested |
 | Bedrock model-family registry (cross-region prefixes count as one family) | Working, unit-tested |
 | Postgres ledger, webhook deduplication and reviewer quorum | Implemented on this branch, deployment pending |
 | Read-only dashboard | Recorded demo PRs (#5, #6) plus a demo-only ledger view (#5, #6, #7 `codex/v4`) |
@@ -162,11 +163,12 @@ model_reviews:
   min_distinct_families: 2   # 2 to 5
 scans:
   risky_patterns: block      # or warn (the default)
+  weak_crypto: block         # RSA, ECC, MD5, SHA-1, hard-coded keys. Block (the default) or warn
 human_signoff: false         # true: someone with write access must sign off on each revision
 ```
 
 - The gate reads the file from the tip of the base branch, so a pull request can't change its own rules. Protect that branch.
-- Apart from the CI checks and the author, the file can only make the rules stricter. The secret scan can't be turned off.
+- Apart from the CI checks and the author, the file can only make the rules stricter. The secret scan and the weak-crypto scan can't be turned off, and the weak-crypto scan can't go from block to warn.
 - Any change to the rules makes earlier evidence stale. An open pull request picks up the change at its next push or check run.
 - A file with an unknown key or value fails the gate and says why.
 - `author` is what your maintainers declare. Limpid Gate doesn't verify it.

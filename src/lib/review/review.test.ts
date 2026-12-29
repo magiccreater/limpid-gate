@@ -286,6 +286,7 @@ describe("scan evidence (T-008)", () => {
     expect(evidence.map((e) => [e.kind, e.source, e.status, e.blockingCount])).toEqual([
       ["secret_scan", SCANNER_SOURCE, "fail", 1],
       ["pattern_scan", SCANNER_SOURCE, "pass", 0],
+      ["pattern_scan", "limpid-crypto", "pass", 0],
     ]);
 
     for (const clean of [V1, V3]) {

@@ -38,6 +38,14 @@ export function resolveAuthor(pull: PullSnapshot): ModelFamily | "human" | null 
   return trustedAuthor(pull) ?? (pull.repoPolicy?.kind === "ok" ? pull.repoPolicy.policy.author : undefined) ?? null;
 }
 
+const STRICTNESS = { off: 0, warn: 1, block: 2 } as const;
+
+/** The stricter of the server's and the file's weak-crypto setting; absent when neither sets one. */
+function stricterWeakCrypto(server: GatePolicy["weakCrypto"], file: "warn" | "block" | undefined): GatePolicy["weakCrypto"] {
+  if (file === undefined) return server;
+  return server !== undefined && STRICTNESS[server] >= STRICTNESS[file] ? server : file;
+}
+
 /** Resolve on every GitHub snapshot, including retries after a push. */
 export function revisionPolicy(configured: GatePolicy, pull: PullSnapshot): GatePolicy {
   const file = pull.repoPolicy?.kind === "ok" ? pull.repoPolicy.policy : {};
@@ -46,6 +54,7 @@ export function revisionPolicy(configured: GatePolicy, pull: PullSnapshot): Gate
     ...(file.requiredCiChecks ? { requiredCiChecks: file.requiredCiChecks.map((name) => ({ appId: GITHUB_ACTIONS_APP_ID, name })) } : {}),
     // From here on a file can only add to what the server requires.
     patternScan: file.riskyPatterns === "block" ? "block" : configured.patternScan,
+    ...(stricterWeakCrypto(configured.weakCrypto, file.weakCrypto) !== undefined ? { weakCrypto: stricterWeakCrypto(configured.weakCrypto, file.weakCrypto) } : {}),
     minModelFamilies: Math.max(configured.minModelFamilies, file.minModelFamilies ?? 0),
     humanSignoff: configured.humanSignoff || file.humanSignoff === true,
   };

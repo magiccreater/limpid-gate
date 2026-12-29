@@ -29,6 +29,9 @@ async function reconcile(pull: PullSnapshot) {
   const id = store.revisions[0].id;
   const scan = await store.startAttempt(id, "secret_scan", "limpid-scanner");
   await store.finishAttempt(scan.evidenceId, { status: "pass", blockingCount: 0, findings: [] });
+  // T-026: the server policy also requires the weak-crypto scan.
+  const crypto = await store.startAttempt(id, "pattern_scan", "limpid-crypto");
+  await store.finishAttempt(crypto.evidenceId, { status: "pass", blockingCount: 0, findings: [] });
   for (const r of models) {
     const entry = await store.startAttempt(id, "model_review", r.family, r.modelId);
     await store.finishAttempt(entry.evidenceId, { status: "pass", blockingCount: 0, findings: [] });
@@ -48,7 +51,7 @@ function vote(modelId: string, modelFamily: ModelFamily): Evidence {
     status: "pass", attemptNum: 1, blockingCount: 0 };
 }
 const assess = (votes: Evidence[], min = 2) => {
-  const p: GatePolicy = { ...policy, secretScan: "off", minModelFamilies: min, authorFamily: "openai", reviewerModels: votes.map(v => v.modelId!) };
+  const p: GatePolicy = { ...policy, secretScan: "off", weakCrypto: "off", minModelFamilies: min, authorFamily: "openai", reviewerModels: votes.map(v => v.modelId!) };
   return evaluateGate({ policy: p, evidence: votes, signedOff: true }).decision;
 };
 it("AC-092 rejects aliases, mislabelled author votes, unknown IDs and a lone reviewer", () => {

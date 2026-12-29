@@ -1,3 +1,4 @@
+import { WEAK_CRYPTO_SOURCE } from "../contracts";
 import { modelFamilyOf } from "../models/registry";
 import { REVIEWER_ALLOW_LIST } from "../review/allowlist";
 
@@ -153,7 +154,7 @@ function label(e: EvidenceRow) {
   }
   if (e.kind === "ci_check") return e.producer_app_id === 15368 ? "GitHub Actions" : "CI check";
   if (e.kind === "secret_scan") return "Secret scan";
-  if (e.kind === "pattern_scan") return "Pattern scan";
+  if (e.kind === "pattern_scan") return e.source === WEAK_CRYPTO_SOURCE ? "Weak-crypto scan" : "Pattern scan";
   return "External review";
 }
 

@@ -15,6 +15,7 @@ model_reviews:
   min_distinct_families: 2   # 2 to 5
 scans:
   risky_patterns: block      # or warn (the default)
+  weak_crypto: block         # RSA, ECC, MD5, SHA-1, hard-coded keys. Block (the default) or warn
 human_signoff: false         # set to true to require human sign-off on each revision`;
 
 export default function InstallPage() {

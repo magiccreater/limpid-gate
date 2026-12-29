@@ -15,7 +15,8 @@ export type FindingCategory =
   | "ssrf"
   | "unsafe_eval"
   | "prompt_injection"
-  | "lockfile_change";
+  | "lockfile_change"
+  | "weak_crypto";
 
 export interface ScanFinding {
   category: FindingCategory;
@@ -137,6 +138,9 @@ export type DetectAuthorFamilyHint = (input: AuthorHintInput) => AuthorFamilyHin
 
 // ---------- Gate evaluator (owner: Claude, src/lib/gate/) ----------
 
+/** The evidence source of the weak-crypto scan: its own `pattern_scan` stream, judged by `GatePolicy.weakCrypto`. */
+export const WEAK_CRYPTO_SOURCE = "limpid-crypto";
+
 export type EvidenceKind =
   | "ci_check"
   | "secret_scan"
@@ -173,6 +177,12 @@ export interface GatePolicy {
   secretScan: "block" | "off";
   /** "block": a blocking pattern finding fails the gate. "warn": shown, never blocks. */
   patternScan: "block" | "warn" | "off";
+  /**
+   * Weak or quantum-vulnerable cryptography in added lines (RSA, elliptic-curve and Diffie-Hellman, MD5, SHA-1,
+   * hard-coded keys), recorded as the `pattern_scan` stream from WEAK_CRYPTO_SOURCE. "block": a finding fails the
+   * gate. "warn": shown, never blocks. Absent means "off", so older policies keep their version.
+   */
+  weakCrypto?: "block" | "warn" | "off";
   /** Distinct model families whose latest review must pass. 0 turns model review off. */
   minModelFamilies: number;
   /**

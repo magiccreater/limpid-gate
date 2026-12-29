@@ -38,6 +38,8 @@ export function canonicalPolicyJson(policy: GatePolicy): string {
     patternScan: policy.patternScan,
     minModelFamilies: policy.minModelFamilies,
     humanSignoff: policy.humanSignoff,
+    // Only when on, so a policy from before the weak-crypto scan (T-026) keeps its version.
+    ...(policy.weakCrypto && policy.weakCrypto !== "off" ? { weakCrypto: policy.weakCrypto } : {}),
     ...(policy.authorFamily !== undefined ? { authorFamily: policy.authorFamily } : {}),
     // Only when set, so a policy without reviewers keeps its version.
     ...(reviewerModels.length > 0 ? { reviewerModels, reviewProtocol: 2 } : {}),
@@ -63,8 +65,9 @@ export function policyFromTrusted(trusted: GatePolicy["requiredCiChecks"]): Gate
 }
 
 /**
- * The webhook's policy once reviewers are configured (T-008b): the trusted CI checks, the secret scan
- * blocking, risky patterns shown as warnings, and one passing review per configured reviewer family.
+ * The webhook's policy once reviewers are configured (T-008b): the trusted CI checks, the secret scan and the
+ * weak-crypto scan (T-026) blocking, risky patterns shown as warnings, and one passing review per configured
+ * reviewer family.
  * With no reviewers it is `policyFromTrusted`, so nothing changes until LIMPID_REVIEWER_MODELS is set.
  * `reviewerModels` binds the policy to the configured models: replacing one changes the policy version
  * (a new revision, so a new review), and only those models' reviews count.
@@ -72,11 +75,11 @@ export function policyFromTrusted(trusted: GatePolicy["requiredCiChecks"]): Gate
 export function policyFromConfig(trusted: GatePolicy["requiredCiChecks"], reviewerCount: number, reviewerModels?: string[]): GatePolicy {
   const base = policyFromTrusted(trusted);
   if (reviewerCount <= 0) return base;
-  const policy: GatePolicy = { ...base, secretScan: "block", patternScan: "warn", minModelFamilies: reviewerCount };
+  const policy: GatePolicy = { ...base, secretScan: "block", patternScan: "warn", weakCrypto: "block", minModelFamilies: reviewerCount };
   return reviewerModels && reviewerModels.length > 0 ? { ...policy, reviewerModels: [...reviewerModels] } : policy;
 }
 
 /** Whether a revision under this policy needs the scanner or model reviewers to run. */
 export function needsReview(policy: GatePolicy): boolean {
-  return policy.secretScan !== "off" || policy.patternScan !== "off" || policy.minModelFamilies > 0;
+  return policy.secretScan !== "off" || policy.patternScan !== "off" || (policy.weakCrypto ?? "off") !== "off" || policy.minModelFamilies > 0;
 }

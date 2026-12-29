@@ -11,7 +11,7 @@
  * pieces still run; otherwise anything missing or running is `pending`; then
  * the model-family quorum; then human sign-off; only then `pass`.
  */
-import type { EvaluateGate, Evidence, EvidenceKind, GateResult } from "../contracts";
+import { WEAK_CRYPTO_SOURCE, type EvaluateGate, type Evidence, type EvidenceKind, type GateResult } from "../contracts";
 import { modelFamilyOf } from "../models/registry";
 
 const KIND_LABEL: Record<EvidenceKind, string> = {
@@ -27,6 +27,11 @@ export function streamKey(kind: EvidenceKind, source: string, producerAppId: num
   return `${kind}\u0000${producerAppId ?? ""}\u0000${source}`;
 }
 
+/** The weak-crypto scan is its own `pattern_scan` stream, judged by `policy.weakCrypto`, never by `policy.patternScan`. */
+function isWeakCrypto(e: Pick<Evidence, "kind" | "source">): boolean {
+  return e.kind === "pattern_scan" && e.source === WEAK_CRYPTO_SOURCE;
+}
+
 /** The latest counting attempt of each (kind, producer, source). */
 export function latestAttempts(evidence: Evidence[]): Map<string, Evidence> {
   const latest = new Map<string, Evidence>();
@@ -40,6 +45,7 @@ export function latestAttempts(evidence: Evidence[]): Map<string, Evidence> {
 }
 
 function label(e: Pick<Evidence, "kind" | "source" | "producerAppId">): string {
+  if (isWeakCrypto(e)) return "Weak-crypto scan";
   return `${KIND_LABEL[e.kind]} \`${e.source}\`${e.kind === "ci_check" && e.producerAppId !== null ? ` (app ${e.producerAppId})` : ""}`;
 }
 
@@ -49,7 +55,9 @@ function attempt(e: Evidence): string {
 
 export const evaluateGate: EvaluateGate = ({ policy, evidence, signedOff }): GateResult => {
   const latest = latestAttempts(evidence);
-  const ofKind = (kind: EvidenceKind) => [...latest.values()].filter((e) => e.kind === kind);
+  const ofKind = (kind: EvidenceKind) => [...latest.values()].filter((e) => e.kind === kind && !isWeakCrypto(e));
+  const weakCryptoScans = [...latest.values()].filter(isWeakCrypto);
+  const weakCrypto = policy.weakCrypto ?? "off";
   const failed: string[] = [];
   const waiting: string[] = [];
   const notes: string[] = [];
@@ -66,7 +74,7 @@ export const evaluateGate: EvaluateGate = ({ policy, evidence, signedOff }): Gat
   };
 
   const requiresAnything =
-    policy.requiredCiChecks.length > 0 || policy.secretScan === "block" || policy.patternScan === "block" || policy.minModelFamilies > 0 || policy.humanSignoff;
+    policy.requiredCiChecks.length > 0 || policy.secretScan === "block" || policy.patternScan === "block" || weakCrypto === "block" || policy.minModelFamilies > 0 || policy.humanSignoff;
   if (!requiresAnything) {
     // Fail closed: a policy that asks for no evidence can't prove anything.
     return { decision: "pending", reasons: ["The policy requires no evidence, so nothing can pass. Configure at least one required check."] };
@@ -91,6 +99,15 @@ export const evaluateGate: EvaluateGate = ({ policy, evidence, signedOff }): Gat
     for (const e of scans) judge(e, true);
   } else if (policy.patternScan === "warn") {
     for (const e of ofKind("pattern_scan")) {
+      if (e.blockingCount > 0) notes.push(`${label(e)} reported ${e.blockingCount} finding${e.blockingCount === 1 ? "" : "s"} (warning only).`);
+    }
+  }
+
+  if (weakCrypto === "block") {
+    if (weakCryptoScans.length === 0) waiting.push("The weak-crypto scan hasn't run on this revision yet.");
+    for (const e of weakCryptoScans) judge(e, true);
+  } else if (weakCrypto === "warn") {
+    for (const e of weakCryptoScans) {
       if (e.blockingCount > 0) notes.push(`${label(e)} reported ${e.blockingCount} finding${e.blockingCount === 1 ? "" : "s"} (warning only).`);
     }
   }
