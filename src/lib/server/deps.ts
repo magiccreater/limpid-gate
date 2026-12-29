@@ -79,6 +79,7 @@ async function pullSnapshot(token: string, owner: string, repo: string, pull: Ap
     isFork: pull.head.repo?.id !== pull.base.repo.id,
     baseSha: pull.base.sha,
     baseRepoId: pull.base.repo.id,
+    baseRepoName: pull.base.repo.full_name,
     // The base branch's tip, not the PR: a pull request can't change the rules that judge it.
     repoPolicy: parseRepoPolicy(await readBranchFile(token, owner, repo, POLICY_FILE, pull.base.ref, MAX_POLICY_BYTES, signal)),
   };

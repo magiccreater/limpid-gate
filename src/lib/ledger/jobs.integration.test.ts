@@ -148,6 +148,8 @@ describe.skipIf(!RUN)("T-006 ledger store and reconcile jobs (local stack)", () 
     const row = await svc.from("reconcile_jobs").select("status, attempts, next_attempt_at, last_error").eq("id", first).single();
     expect(row.data).toMatchObject({ status: "pending", attempts: 1 });
     expect(Date.parse(row.data!.next_attempt_at as string)).toBeGreaterThan(Date.now());
+    expect((await store.retryAt(pr))?.getTime()).toBe(Date.parse(row.data!.next_attempt_at as string));
+    expect(await store.retryAt({ ...pr, prNumber: 2 })).toBeNull();
     expect(row.data?.last_error).toMatch(/503/);
 
     // Enqueueing again makes the backed-off job due now, and it then succeeds.
