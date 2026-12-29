@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { loadSignoff, signoffUrl, submitSignoff, type SignoffView } from "./signoff-client";
+import { loadSignoff, SignoffLoadGuard, signoffUrl, submitSignoff, type SignoffLoadResult, type SignoffView } from "./signoff-client";
 
 const readyView: SignoffView = {
   state: "ready",
@@ -138,5 +138,49 @@ describe("signoff-client (T-013 screens)", () => {
       message: expect.stringMatching(/may or may not have been saved/i),
     });
     expect(serverFailFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("SignoffLoadGuard aborts and ignores a slow load superseded by a sign-out, refresh, or sign-off", async () => {
+    const guard = new SignoffLoadGuard();
+    const applied: SignoffLoadResult[] = [];
+
+    // 1. Slow initial load starts, then sign-out triggers a newer load that finishes first with 401.
+    let resolveSlow!: (r: Response) => void;
+    const slowFetch = vi.fn(
+      () => new Promise<Response>((resolve) => { resolveSlow = resolve; }),
+    );
+    const first = guard.start();
+    const firstLoad = loadSignoff("acme", "demo", "7", slowFetch as unknown as typeof fetch, first.signal).then((res) => {
+      if (first.isCurrent()) applied.push(res);
+    });
+    expect(slowFetch).toHaveBeenCalledWith(
+      "/api/repos/acme/demo/pulls/7/signoff",
+      expect.objectContaining({ signal: first.signal }),
+    );
+
+    const afterSignOut = guard.start();
+    expect(first.signal.aborted).toBe(true);
+    expect(first.isCurrent()).toBe(false);
+    expect(afterSignOut.isCurrent()).toBe(true);
+
+    const signedOutFetch = vi.fn(async () => Response.json({ error: "signed_out" }, { status: 401 }));
+    const secondRes = await loadSignoff("acme", "demo", "7", signedOutFetch as unknown as typeof fetch, afterSignOut.signal);
+    if (afterSignOut.isCurrent()) applied.push(secondRes);
+
+    // Even if the earlier fetch ignores AbortSignal and resolves late with 200, it must not overwrite signed_out.
+    resolveSlow(Response.json(readyView, { status: 200 }));
+    await firstLoad;
+    expect(applied).toEqual([{ kind: "signed_out" }]);
+
+    // 2. Starting a sign-off POST cancels any in-flight load and detects if a sign-out happens while POST runs.
+    const refresh = guard.start();
+    const postGen = guard.cancel();
+    expect(refresh.signal.aborted).toBe(true);
+    expect(refresh.isCurrent()).toBe(false);
+    expect(guard.isGeneration(postGen)).toBe(true);
+
+    // If sign-out starts a new load while POST is in flight, postGen is no longer current.
+    guard.start();
+    expect(guard.isGeneration(postGen)).toBe(false);
   });
 });

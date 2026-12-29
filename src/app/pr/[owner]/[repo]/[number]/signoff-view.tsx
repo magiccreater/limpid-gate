@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { AuthBar, startGitHubSignIn } from "../../../../auth-bar";
 import { Brand, Icon } from "../../../../icons";
 import styles from "../../../../screens.module.css";
 import {
   loadSignoff,
+  SignoffLoadGuard,
   submitSignoff,
   type SignoffLoadResult,
   type SignoffState,
@@ -50,8 +51,8 @@ const STATE_COPY: Record<SignoffState, { badge: string; tone: "pass" | "ready" |
   updating: {
     badge: "Updating",
     tone: "warn",
-    title: "Catching up with GitHub",
-    subtitle: "The ledger has not recorded this commit or policy yet. Wait a moment and refresh.",
+    title: "Could not catch up with GitHub yet",
+    subtitle: "The latest re-check failed or is waiting to retry. Wait a moment and refresh.",
   },
   not_required: {
     badge: "Not required",
@@ -81,23 +82,30 @@ export function SignoffScreen({ owner, repo, number }: SignoffClientProps) {
   const [banner, setBanner] = useState<Banner | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
+  const loadGuardRef = useRef<SignoffLoadGuard | null>(null);
+  const getGuard = useCallback(() => {
+    if (!loadGuardRef.current) loadGuardRef.current = new SignoffLoadGuard();
+    return loadGuardRef.current;
+  }, []);
 
   const fetchStatus = useCallback(async (clearBanner = true) => {
+    const token = getGuard().start();
     setScreen({ kind: "loading" });
     if (clearBanner) setBanner(null);
-    const result = await loadSignoff(owner, repo, number);
-    setScreen(result);
-  }, [owner, repo, number]);
+    const result = await loadSignoff(owner, repo, number, fetch, token.signal);
+    if (token.isCurrent()) setScreen(result);
+  }, [getGuard, owner, repo, number]);
 
   useEffect(() => {
-    let active = true;
-    loadSignoff(owner, repo, number).then((result) => {
-      if (active) setScreen(result);
+    const guard = getGuard();
+    const token = guard.start();
+    loadSignoff(owner, repo, number, fetch, token.signal).then((result) => {
+      if (token.isCurrent()) setScreen(result);
     });
     return () => {
-      active = false;
+      guard.cancel();
     };
-  }, [owner, repo, number]);
+  }, [getGuard, owner, repo, number]);
 
   async function handleGitHubSignIn() {
     setSigningIn(true);
@@ -111,12 +119,16 @@ export function SignoffScreen({ owner, repo, number }: SignoffClientProps) {
 
   async function handleSignOff(view: SignoffView) {
     if (submitting || view.revisionId === null || view.state !== "ready") return;
+    const guard = getGuard();
+    // Abort any in-flight GET so it cannot overwrite the sign-off result, without aborting the POST itself.
+    const postGeneration = guard.cancel();
     setSubmitting(true);
     setBanner(null);
 
     // Single POST for the exact revisionId the person saw; never auto-retried.
     const result = await submitSignoff(owner, repo, number, view.revisionId);
     setSubmitting(false);
+    if (!guard.isGeneration(postGeneration)) return;
 
     switch (result.kind) {
       case "signed":
@@ -210,7 +222,7 @@ export function SignoffScreen({ owner, repo, number }: SignoffClientProps) {
 
         {screen.kind === "loading" && (
           <section className={styles.card} role="status" aria-live="polite">
-            <p>Checking pull request status…</p>
+            <p>Checking pull request status with GitHub… This may take a few seconds.</p>
           </section>
         )}
 
