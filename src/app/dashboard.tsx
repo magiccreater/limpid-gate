@@ -110,6 +110,8 @@ function Gate({ pull, requiredFamilies }: { pull: Pull; requiredFamilies?: numbe
   );
 }
 
+const makers = [["Nova Pro", "Amazon"], ["Qwen3 Coder", "Qwen"], ["GLM", "Z.ai"], ["Intellect", "Prime Intellect"]];
+
 function Reviews({ checks }: { checks: Check[] }) {
   const votes = checks.filter((c) => !c.stale && c.kind === "model_review");
   return (
@@ -123,7 +125,7 @@ function Reviews({ checks }: { checks: Check[] }) {
             </span>
             <div>
               <h3>{c.name}</h3>
-              <small>{c.name.startsWith("Nova Pro") ? "Amazon" : c.name.startsWith("Qwen3 Coder") ? "Qwen" : "Reviewer"}</small>
+              <small>{makers.find(([name]) => c.name.startsWith(name))?.[1] ?? "Reviewer"}</small>
             </div>
             <Badge status={c.status} />
           </div>
