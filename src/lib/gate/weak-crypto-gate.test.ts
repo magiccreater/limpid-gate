@@ -42,7 +42,7 @@ async function scanned(diff: string): Promise<Evidence[]> {
   return [ci, ...evidence.map((e) => ({ kind: e.kind, source: e.source, producerAppId: null, attemptNum: e.attemptNum, status: e.status, blockingCount: e.blockingCount, modelFamily: null, counts: true }))];
 }
 
-describe("weak-crypto gate rule (T-026)", () => {
+describe("weak-crypto gate rule (T-027)", () => {
   it("AC-006: the server turns it on as block wherever it runs the scans, and CI-only policies keep their version", () => {
     expect(policyFromConfig(trusted, 2).weakCrypto).toBe("block");
     expect(policyFromConfig(trusted, 0).weakCrypto).toBeUndefined();

@@ -29,7 +29,7 @@ async function reconcile(pull: PullSnapshot) {
   const id = store.revisions[0].id;
   const scan = await store.startAttempt(id, "secret_scan", "limpid-scanner");
   await store.finishAttempt(scan.evidenceId, { status: "pass", blockingCount: 0, findings: [] });
-  // T-026: the server policy also requires the weak-crypto scan.
+  // T-027: the server policy also requires the weak-crypto scan.
   const crypto = await store.startAttempt(id, "pattern_scan", "limpid-crypto");
   await store.finishAttempt(crypto.evidenceId, { status: "pass", blockingCount: 0, findings: [] });
   for (const r of models) {

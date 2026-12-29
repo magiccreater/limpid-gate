@@ -1,6 +1,6 @@
 /**
  * Record the deterministic scan as evidence (T-008): secret findings become a
- * `secret_scan` attempt, weak-crypto findings (T-026) a `pattern_scan` attempt from
+ * `secret_scan` attempt, weak-crypto findings (T-027) a `pattern_scan` attempt from
  * WEAK_CRYPTO_SOURCE, everything else a `pattern_scan` attempt. The scanner
  * redacts secret values, so findings are safe to store. A blocking secret
  * fails the gate on its own, whatever any model reviewer says (plan rule 7).

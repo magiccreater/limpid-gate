@@ -16,7 +16,9 @@ import { PostgresLedgerStore } from "../ledger/store";
 import { parseReviewerIds, resolveReviewers } from "../review/allowlist";
 import { bedrockClient, bedrockReviewModel, type ConverseClient } from "../review/bedrock";
 import { parsePriceTable } from "../review/cost";
+import { OPENROUTER_PREFIX, openRouterReviewModel } from "../review/openrouter";
 import type { ReviewConfig } from "../review/jobs";
+import type { ReviewModel } from "../review/types";
 import type { SignoffDeps } from "../signoff/handler";
 import { requestSigner } from "./signer";
 
@@ -27,7 +29,8 @@ export const DEFAULT_REVIEW_DAILY_CAP_USD = 1;
  * Review configuration from the environment (T-008b). With LIMPID_REVIEWER_MODELS unset there are no
  * reviewers and the gate behaves as before. The Bedrock client (T-008c) needs BEDROCK_REGION, which the
  * app's Bedrock integration sets; without it a configured review records an error, so the gate stays
- * closed rather than passing unreviewed.
+ * closed rather than passing unreviewed. `openrouter/...` reviewers (T-026) need OPENROUTER_API_KEY in the
+ * same way. The list decides which service is used: a failing one never falls over to the other.
  */
 export function reviewConfig(
   env: Record<string, string | undefined> = process.env,
@@ -38,7 +41,16 @@ export function reviewConfig(
   const cap = env.LIMPID_REVIEW_DAILY_CAP_USD === undefined ? DEFAULT_REVIEW_DAILY_CAP_USD : Number(env.LIMPID_REVIEW_DAILY_CAP_USD);
   if (!Number.isFinite(cap) || cap < 0) throw new Error("LIMPID_REVIEW_DAILY_CAP_USD must be a non-negative number");
   const region = env.BEDROCK_REGION?.trim();
-  const model = reviewers.length > 0 && region ? bedrockReviewModel(makeClient(region)) : undefined;
+  const key = env.OPENROUTER_API_KEY?.trim();
+  const viaOpenRouter = (id: string) => id.startsWith(OPENROUTER_PREFIX);
+  const bedrock = region && reviewers.some((r) => !viaOpenRouter(r.modelId)) ? bedrockReviewModel(makeClient(region)) : undefined;
+  const openRouter = key && reviewers.some((r) => viaOpenRouter(r.modelId)) ? openRouterReviewModel(key, prices) : undefined;
+  const clientFor = (id: string) => (viaOpenRouter(id) ? openRouter : bedrock);
+  // Every reviewer must count toward the quorum, so one without a client leaves them all unconnected.
+  const model: ReviewModel | undefined =
+    reviewers.length > 0 && reviewers.every((r) => clientFor(r.modelId))
+      ? { inputCeiling: (id) => clientFor(id)?.inputCeiling?.(id), complete: (request) => clientFor(request.modelId)!.complete(request) }
+      : undefined;
   return { reviewers, prices, dailyCapUsd: cap, model, ...(reviewers.length ? { requireTrustedAuthor: true } : {}) };
 }
 
@@ -98,6 +110,7 @@ function repoGitHub(token: string, owner: string, repo: string): RepoGitHub {
         conclusion: r.conclusion,
         producerAppId: r.app?.id ?? null,
         startedAt: r.started_at ?? null,
+        summary: r.output?.summary ?? null,
       }));
       return { runs, complete: list.complete, totalCount: list.totalCount };
     },

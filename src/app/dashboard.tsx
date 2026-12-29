@@ -118,12 +118,12 @@ function Reviews({ checks }: { checks: Check[] }) {
       {votes.map((c, i) => (
         <article className="panel model" key={i}>
           <div className="row">
-            <span className={"symbol " + (c.name === "Nova Pro" ? "nova" : "qwen")}>
-              <Icon size={21} name={c.name === "Nova Pro" ? "layers" : "branch"} />
+            <span className={"symbol " + (c.name.startsWith("Nova Pro") ? "nova" : "qwen")}>
+              <Icon size={21} name={c.name.startsWith("Nova Pro") ? "layers" : "branch"} />
             </span>
             <div>
               <h3>{c.name}</h3>
-              <small>{c.name === "Nova Pro" ? "Amazon" : c.name === "Qwen3 Coder" ? "Qwen" : "Reviewer"}</small>
+              <small>{c.name.startsWith("Nova Pro") ? "Amazon" : c.name.startsWith("Qwen3 Coder") ? "Qwen" : "Reviewer"}</small>
             </div>
             <Badge status={c.status} />
           </div>

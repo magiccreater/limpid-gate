@@ -12,7 +12,7 @@ Newest first. One entry per decision; never rewrite old entries — supersede th
 - **Status**: accepted | superseded by D-00X
 -->
 
-## 2026-12-29 · The weak-crypto scan is its own pattern-scan stream (T-026)
+## 2026-12-29 · The weak-crypto scan is its own pattern-scan stream (T-027)
 - **Context**: weak-crypto findings must block by default while risky patterns only warn, and a new evidence kind needs a migration.
 - **Decision**: record them as `pattern_scan` from source `limpid-crypto`, judged by `GatePolicy.weakCrypto`, which the server sets to block wherever it runs scans. `.limpid.yml` can only raise it.
 - **Why**: no migration before the freeze, and the stream can't be relaxed by the risky-pattern setting.

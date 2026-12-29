@@ -1,5 +1,5 @@
 /**
- * Weak-crypto rules (T-026): added lines that use cryptography a large quantum computer breaks (RSA,
+ * Weak-crypto rules (T-027): added lines that use cryptography a large quantum computer breaks (RSA,
  * elliptic-curve and Diffie-Hellman key exchange and signatures) or that is already broken (MD5, SHA-1), and
  * keys written into the code.
  *

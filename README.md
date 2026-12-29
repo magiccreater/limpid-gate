@@ -23,7 +23,7 @@ Any new push or policy change makes the old proof **stale**. The ledger retains 
 | `limpid/gate` check run decided from trusted CI checks, pinned by producer app id and head commit | Working |
 | GitHub refuses the merge while `limpid/gate` is pending | Proven on [limpid-gate-demo](https://github.com/magiccreater/limpid-gate-demo): merge refused with HTTP 405, gate pending 3.9 s and 4.8 s after a push ([records](docs/proofs/)) |
 | Deterministic diff scanner (secrets, prompt-injection markers, risky patterns) | Working, unit-tested |
-| Weak-crypto scan: RSA, elliptic-curve and Diffie-Hellman, MD5, SHA-1 and hard-coded keys block the merge, with a post-quantum replacement for each (T-026) | Working, unit-tested |
+| Weak-crypto scan: RSA, elliptic-curve and Diffie-Hellman, MD5, SHA-1 and hard-coded keys block the merge, with a post-quantum replacement for each (T-027) | Working, unit-tested |
 | Bedrock model-family registry (cross-region prefixes count as one family) | Working, unit-tested |
 | Postgres ledger, webhook deduplication and reviewer quorum | Implemented on this branch, deployment pending |
 | Read-only dashboard | Recorded demo PRs (#5, #6) plus a demo-only ledger view (#5, #6, #7 `codex/v4`) |
@@ -112,6 +112,11 @@ It saves the App's credentials to `.secrets/github-app.json` (mode 600, git-igno
 | `GITHUB_APP_PRIVATE_KEY` | The App's private key (`pem`; `\n` escapes are accepted) |
 | `GITHUB_WEBHOOK_SECRET` | Secret GitHub signs webhooks with (`webhook_secret`). Empty means every webhook is rejected. |
 | `LIMPID_TRUSTED_CHECKS` | Comma-separated `appId:checkName` pairs whose results count as evidence, e.g. `15368:verify` for a GitHub Actions job named `verify` |
+| `LIMPID_REVIEWER_MODELS` | Comma-separated reviewer model ids from `src/lib/review/allowlist.ts`, one per model family |
+| `LIMPID_MODEL_PRICES` | JSON with each reviewer's `inputPerMillion` and `outputPerMillion` in USD. A model without a price is refused |
+| `OPENROUTER_API_KEY` | Only for `openrouter/...` reviewers (below) |
+
+Reviews run on Amazon Bedrock by default. If your AWS account can't call Bedrock, name `openrouter/amazon/nova-pro-v1,openrouter/qwen/qwen3-coder` as the reviewers instead. **Pull request diffs then leave your AWS account** for OpenRouter and the model's host (Amazon Bedrock under OpenRouter's account for Nova Pro, DeepInfra for Qwen3 Coder). Each request allows only that host and requires zero data retention. The app never switches services by itself, and changing the reviewers makes every earlier pass stale.
 
 For local development put them in `.env.local` (git-ignored) and restart `npm run dev`. For Amplify, `scripts/t004/push-secrets.sh` stores them as secrets on the `preview` environment.
 

@@ -11,7 +11,7 @@ function added(path: string, ...lines: string[]): string {
 const rules = (path: string, line: string) => scanWeakCrypto(path, 1, line, false).map((f) => f.ruleId);
 const fixture = (name: string) => readFileSync(join(__dirname, "..", "review", "fixtures", name), "utf8");
 
-describe("weak-crypto rules (T-026)", () => {
+describe("weak-crypto rules (T-027)", () => {
   it.each([
     // RSA
     ["src/a.ts", `generateKeyPairSync("rsa", { modulusLength: 2048 })`, "crypto/rsa"],

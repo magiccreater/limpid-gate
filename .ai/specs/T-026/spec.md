@@ -1,40 +1,26 @@
----
-id: T-026
-type: feature
-title: Weak-crypto gate rule (RSA, elliptic-curve and Diffie-Hellman, MD5, SHA-1, hard-coded keys)
-risk: medium
-status: in-review
----
+# T-026 · Reviews through OpenRouter when Bedrock refuses the account
 
-# T-026 · Weak-crypto gate rule
+AWS has refused every Bedrock call from the project account since 2026-12-19 (Error 002). Without a review the gate can't pass, so the full flow can't be shown. This adds a second way to reach the same two reviewer models. Bedrock stays the default.
 
-## Why
-Chintan asked (2026-12-29, Jira LAW-25) for a quantum-readiness check before the Jan 9 feature freeze: block a pull request that adds RSA or elliptic-curve key exchange, MD5, SHA-1 or a hard-coded key, until it's fixed. It is pattern-based, so it works while AWS refuses this account's Bedrock calls (since 2026-12-19), and no other code-review gate in docs/notes/competitors.md enforces it at merge time.
+## Decisions
 
-## What
-- FR-001: The scanner flags added lines that use RSA, elliptic-curve or Diffie-Hellman key exchange or signatures (`crypto/rsa`, `crypto/ecc`), MD5 (`crypto/md5`), SHA-1 (`crypto/sha1`), or a literal key passed to a cipher, MAC or token API or assigned to a key-named variable (`crypto/hard-coded-key`). Each finding gives the reason and a replacement (ML-KEM-768 or hybrid X25519+ML-KEM-768, ML-DSA, SHA-256, a secret store).
-- FR-002: Findings become their own evidence stream, kind `pattern_scan`, source `limpid-crypto`. No migration: the ledger already accepts any source.
-- FR-003: `GatePolicy.weakCrypto` (block, warn, off; absent means off) judges that stream. The server sets block wherever it runs the secret scan (`policyFromConfig` with reviewers).
-- FR-004: `.limpid.yml` accepts `scans.weak_crypto: warn | block`. As for every other scan, the file can only raise the server's setting.
+- **The reviewer list picks the service.** `openrouter/...` ids go to OpenRouter, all others to Bedrock. There is no automatic failover: where a diff is sent is the operator's choice, and the ledger records the id that was used.
+- **Changing the list is a policy change**, so it starts a new revision and earlier passes stop counting.
+- **Same rules:** two non-author families, strict parsing, the token reservation and the daily cap all apply unchanged. The same family can't be configured through both services.
+- **Data:** diffs leave AWS. Each request pins one host with no fallback, denies data collection and requires zero data retention.
+- **Cost:** the host's price is capped at the price in `LIMPID_MODEL_PRICES`, so the ledger can't understate it. OpenRouter's fee for buying credits isn't metered.
+
+Checked on 2026-12-29 against OpenRouter's public model, endpoint and ZDR lists. Nova Pro has one host, Amazon Bedrock, at $0.80 in and $3.20 out per million tokens. Qwen3 Coder has one host, DeepInfra (fp4), at $0.30 and $1.00. The fp4 build may answer differently from the one on Bedrock.
 
 ## Acceptance criteria
-- AC-001 (FR-001): Given an added line using one of the listed APIs in TypeScript, Python, Java, Go, C#, Ruby, PHP, shell or JOSE config, then the matching rule is reported with blocking true and a replacement in its message.
-- AC-002 (FR-001): Given removed lines, whole-line comments, prose files (.md, .txt, ...), lockfiles, SHA-256, HMAC-SHA1, `usedforsecurity=False`, a hybrid X25519+ML-KEM line, or a key read from the environment, then no weak-crypto finding is reported.
-- AC-003 (FR-001): Given a key the secret rules already reported on the same line, then it isn't reported again; key values are redacted to 4 characters.
-- AC-004 (FR-001): Given one line that uses two weak algorithms, then each rule is reported once.
-- AC-005 (FR-001): Given a 9,000-character line or adversarial repetition, then the scan returns in under 200 ms.
-- AC-006 (FR-003): Given reviewers are configured, then the server policy has weakCrypto block; CI-only policies keep their version.
-- AC-007 (FR-002, FR-003): Given weakCrypto block, then a weak-crypto finding fails the gate, the fixed diff passes, and a missing, running or errored weak-crypto scan keeps the gate pending or failed.
-- AC-008 (FR-003): Given weakCrypto warn, then findings are a note and the gate can pass; off ignores the stream.
-- AC-009 (FR-003): The weak-crypto stream and the risky-pattern stream are judged only by their own setting.
-- AC-010 (FR-001): The demo diff `demo-weak-crypto.diff` is caught on lines 5, 8, 12 and 17, and its fixed version is clean.
-- AC-011 (FR-004): `scans.weak_crypto` accepts warn and block; anything else makes the file invalid.
-- AC-012 (FR-004): A file can raise warn to block but never lower block; each setting is its own policy version.
 
-## Out of scope
-- The full crypto inventory (certificates, network traffic, a migration plan): planned separately, after the hackathon.
-- An inline ignore marker: the pull request being judged could add one. A path allowlist on the base branch is a possible follow-up.
-- Listing each finding in the GitHub check summary: the summary gives the counts, as for the other scans; the findings are in the ledger and on the dashboard.
+- AC-260: a request pins the host, requires zero retention, caps the price and turns off prompt compression.
+- AC-261: an incomplete, mismatched or unmetered reply is an error, never a pass.
+- AC-262: a refusal records only the HTTP status. 401 and 402 cost nothing; other failures are metered at the bound.
+- AC-263: only listed ids have a family, and a family can't appear twice.
+- AC-264: OpenRouter is used only when a listed reviewer names it and a key is set. A Bedrock failure doesn't trigger it.
+- AC-265: two passing families meet the quorum; one failing keeps the gate closed.
 
-## Rollout
-No migration. Deploying changes the server policy version, so each open pull request gets a new revision at its next push or recovery run, and is scanned again.
+## Not verified yet
+
+No live call has been made: it needs a key.

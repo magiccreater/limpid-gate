@@ -31,7 +31,7 @@ export interface RepoPolicy {
   author?: ModelFamily | "human";
   minModelFamilies?: number;
   riskyPatterns?: "warn" | "block";
-  /** RSA, elliptic-curve, MD5, SHA-1 and hard-coded keys (T-026). Can raise the server's setting, never lower it. */
+  /** RSA, elliptic-curve, MD5, SHA-1 and hard-coded keys (T-027). Can raise the server's setting, never lower it. */
   weakCrypto?: "warn" | "block";
   humanSignoff?: boolean;
 }

@@ -150,6 +150,8 @@ function label(e: EvidenceRow) {
   if (e.kind === "model_review") {
     if (e.model_id === "apac.amazon.nova-pro-v1:0") return "Nova Pro";
     if (e.model_id === "qwen.qwen3-coder-480b-a35b-v1:0") return "Qwen3 Coder";
+    if (e.model_id === "openrouter/amazon/nova-pro-v1") return "Nova Pro (OpenRouter)";
+    if (e.model_id === "openrouter/qwen/qwen3-coder") return "Qwen3 Coder (OpenRouter)";
     return "Model review";
   }
   if (e.kind === "ci_check") return e.producer_app_id === 15368 ? "GitHub Actions" : "CI check";

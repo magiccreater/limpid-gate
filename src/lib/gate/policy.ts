@@ -38,7 +38,7 @@ export function canonicalPolicyJson(policy: GatePolicy): string {
     patternScan: policy.patternScan,
     minModelFamilies: policy.minModelFamilies,
     humanSignoff: policy.humanSignoff,
-    // Only when on, so a policy from before the weak-crypto scan (T-026) keeps its version.
+    // Only when on, so a policy from before the weak-crypto scan (T-027) keeps its version.
     ...(policy.weakCrypto && policy.weakCrypto !== "off" ? { weakCrypto: policy.weakCrypto } : {}),
     ...(policy.authorFamily !== undefined ? { authorFamily: policy.authorFamily } : {}),
     // Only when set, so a policy without reviewers keeps its version.
@@ -66,7 +66,7 @@ export function policyFromTrusted(trusted: GatePolicy["requiredCiChecks"]): Gate
 
 /**
  * The webhook's policy once reviewers are configured (T-008b): the trusted CI checks, the secret scan and the
- * weak-crypto scan (T-026) blocking, risky patterns shown as warnings, and one passing review per configured
+ * weak-crypto scan (T-027) blocking, risky patterns shown as warnings, and one passing review per configured
  * reviewer family.
  * With no reviewers it is `policyFromTrusted`, so nothing changes until LIMPID_REVIEWER_MODELS is set.
  * `reviewerModels` binds the policy to the configured models: replacing one changes the policy version

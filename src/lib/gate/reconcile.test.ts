@@ -18,6 +18,8 @@ class FakeGitHub implements GateGitHub {
   beforePublish: (() => void) | null = null;
   /** Simulates GitHub reporting more runs than the client could read. */
   truncated = false;
+  /** How GitHub stores the text we send. */
+  storeText = (s: string) => s;
 
   addCi(sha: string, conclusion: string | null, status = "completed") {
     this.runs.push({ id: this.nextId++, name: "verify", headSha: sha, status, conclusion, producerAppId: CI });
@@ -44,11 +46,43 @@ class FakeGitHub implements GateGitHub {
       status: verdict.kind === "pending" ? "in_progress" : "completed",
       conclusion: verdict.kind === "pending" ? null : verdict.kind === "pass" ? "success" : "failure",
       producerAppId: OUR_APP,
+      summary: this.storeText(verdict.summary),
     });
   }
 }
 
 describe("reconcileGate", () => {
+  it("T-007 AC-014: new reasons for the same verdict replace the old text, once", async () => {
+    const gh = new FakeGitHub();
+    let summary = "Review errored.\nCI check `verify` is pending.";
+    const decide = async (): Promise<SpikeVerdict> => ({ kind: "fail", summary });
+    await reconcileGate(gh, 1, decide, OUR_APP);
+    summary = "Review errored.";
+    expect(await reconcileGate(gh, 1, decide, OUR_APP)).toMatchObject({ published: 1, converged: true });
+    expect(gh.gate(A)).toMatchObject({ conclusion: "failure", summary });
+    expect(await reconcileGate(gh, 1, decide, OUR_APP)).toMatchObject({ published: 0, converged: true });
+  });
+
+  it("T-007 AC-014: a commit with too many check runs doesn't get another one on every call", async () => {
+    const gh = new FakeGitHub();
+    gh.addCi(A, "success");
+    gh.truncated = true; // the fake's total grows with each publish, as GitHub's does
+    expect(await reconcileGate(gh, 1, trusted, OUR_APP)).toMatchObject({ verdict: "pending", published: 1 });
+    expect(await reconcileGate(gh, 1, trusted, OUR_APP)).toMatchObject({ verdict: "pending", published: 0, converged: true });
+  });
+
+  it("T-007 AC-014: text that GitHub stores differently doesn't keep a job from converging", async () => {
+    const gh = new FakeGitHub();
+    const decide = async (): Promise<SpikeVerdict> => ({ kind: "fail", summary: "One.\nTwo." });
+    gh.storeText = (s) => `${s.replace(/\n/g, "\r\n")}\n`;
+    await reconcileGate(gh, 1, decide, OUR_APP);
+    expect(await reconcileGate(gh, 1, decide, OUR_APP)).toMatchObject({ published: 0, converged: true });
+    gh.storeText = () => "cut";
+    gh.runs = [];
+    expect(await reconcileGate(gh, 1, decide, OUR_APP)).toMatchObject({ published: 1, converged: true });
+    expect(await reconcileGate(gh, 1, decide, OUR_APP)).toMatchObject({ published: 1, converged: true });
+  });
+
   it("a delayed 'PR updated' event after CI passed does not flip the gate back to pending (Codex, PR #4)", async () => {
     const gh = new FakeGitHub();
     gh.addCi(A, "success");

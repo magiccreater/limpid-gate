@@ -41,7 +41,7 @@ export interface ReviewConfig {
   /** Enabled by the deployed configuration. Offline fixtures may omit it. */
   requireTrustedAuthor?: true;
   reviewers: Reviewer[];
-  /** The Bedrock model client (T-008c). Absent: reviews record an error, so the gate stays closed. */
+  /** The model client (T-008c, T-026). Absent: reviews record an error, so the gate stays closed. */
   model?: ReviewModel;
   prices: PriceTable;
   /** Most an installation may spend on model reviews per UTC day. */
@@ -156,7 +156,7 @@ async function reviewRevision(deps: ReviewRunnerDeps, job: ReviewJob, deadline: 
   }
 
   if (!reviews.model) {
-    await recordReviewersWithout(store, job, reviewers, "error", "Reviewer not connected", "No Bedrock model client is configured for reviews.", guard);
+    await recordReviewersWithout(store, job, reviewers, "error", "Reviewer not connected", "No model client is configured for these reviewers.", guard);
     return "reviewed";
   }
 
