@@ -12,7 +12,7 @@
 | Shot | Time | Screen / Visual | Status / Notes |
 | --- | --- | --- | --- |
 | 1 | 0:00–0:20 | Limpid Gate dashboard (`/`) showing recorded demo PRs | Ready on preview (`https://preview-mqfx--limpid-gate.amplify.app`) |
-| 2 | 0:20–0:45 | Simple 5-point comparison slide: GitHub stale-approval checkbox vs. Limpid Gate | Static slide (no third-party logos/trademarks) |
+| 2 | 0:20–0:45 | Simple slide: same commit, policy v1 (green) → policy v2 (old pass no longer counts), then the four parts of one revision: PR, head, base, policy | Static slide (no third-party logos/trademarks) |
 | 3 | 0:45–1:25 | Dashboard (`/`) inspecting `codex/v2` (#5) and `codex/v3` (#6), then stepping through **Replay a blocked merge** (v1 → v2 stale → v3) | Ready on preview (uses sanitized Dec 14 recording + local replay) |
 | 4 | 1:25–1:55 | Click **Sign-off status** → `/pr/{owner}/{repo}/{number}`: GitHub sign-in, revision SHAs, reasons, and **Sign off on this revision** | `[TODO: record after full live sign-off verification on preview/production]` |
 | 5 | 1:55–2:15 | Dashboard **Evidence log** and **Review costs** + `/install` page (`Install on your repo`, `.limpid.yml`, required check) | `/install` ready; cost figure based on Dec 14 & Dec 18 token estimates |
@@ -28,11 +28,11 @@
 >
 > Your coding agent opened 30 pull requests overnight. Who checked them, and did that check still apply after the last push?
 
-### [0:20 – 0:45] Why GitHub's Checkbox Isn't Enough (Shot 2)
+### [0:20 – 0:45] A Green Check Can Outlive Its Rules (Shot 2)
 
-> GitHub's "dismiss stale approvals" counts approvals per commit, not which model family wrote or reviewed the code.
+> Other tools already review with several models, and GitHub can dismiss approvals on a new push. But when the rules change, GitHub sends no event, so a green check can outlive the rules behind it.
 >
-> Limpid Gate stays advisory until a repository requires `limpid/gate`, and adds five things: reviews from two non-author model families, evidence tied to both the commit and `.limpid.yml` policy version, server-assigned attempt numbers, one combined verdict with optional human sign-off, and an append-only PostgreSQL ledger.
+> Limpid Gate ties every pass to the exact head, base and policy version. Late results can't overwrite newer ones, and a person can sign off on that exact revision. It's advisory until a repository requires `limpid/gate`.
 
 ### [0:45 – 1:25] Dashboard & Replay: v1 → v2 → v3 (Shot 3)
 

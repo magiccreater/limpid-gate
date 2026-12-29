@@ -18,15 +18,31 @@
 
 ---
 
+## 1b. Closest alternatives (added 2026-12-29)
+
+Section 1 is the 14 December snapshot. These tools are closer to Limpid Gate than the ones in it. Based on public documentation only; none was installed or tested.
+
+| Tool | What overlaps with Limpid Gate | Source |
+|---|---|---|
+| **AWS gated review pipeline** (blog post, 17 November) | Recommends a reviewer from a different model family than the author. | [AWS DevOps blog](https://aws.amazon.com/blogs/devops/building-a-gated-review-pipeline-for-ai-coding-agents-on-aws) |
+| **Warpway** | Ties each review to a commit and policy version, and won't auto-approve under an old policy. | [Auto-approval](https://warpway.ai/docs/auto-approval) |
+| **Brunelly** | Several models, policy checked at the exact commit, hash-chained audit record. | [Review](https://brunelly.com/platform/review), [Governance](https://brunelly.com/governance) |
+| **LoopOver** | Several models; can block. | [How reviews work](https://loopover.ai/docs/how-reviews-work) |
+| **CodePanel** | A panel of models with a merge gate. | [Merge gate](https://codepanel.ai/docs/merge-gate) |
+
+**What we did not find:** public documentation of a tool withdrawing an already green check after a rule change. That is an absence in the docs we read, not proof that no tool does it. Ours is not instant either: it needs a GitHub event, a sign-off page visit, or the hourly recovery job, which is still off.
+
+---
+
 ## 2. Draft "First 30 Seconds" Positioning for the Article & Video
 
-> **Guardrail:** Use the full draft below **only after T-008 (Bedrock reviewers), T-009 (author-family quorum), and T-011 (human sign-off) have landed**. Before those tasks merge, state only what is built today (required `limpid/gate` check, append-only revision ledger, deterministic diff scanner, and model-family registry).
+> **Guardrail (updated 2026-12-29):** Claim the combination, never a first. The code for all four parts is merged, but live model reviews and a full sign-off on preview are not yet proven.
 
-> Tools like **CodeRabbit**, **GitHub Copilot Code Review**, **Graphite Agent**, **Qodo Merge**, and **Greptile** already leave good AI review comments—and several of them can post a GitHub status check or optional approval.
+> Reviewing AI-written code with several models is not new: AWS recommends it, and **LoopOver**, **Brunelly** and **CodePanel** do it. **CodeRabbit**, **Greptile** and **GitHub Copilot** can already take part in blocking a merge.
 >
-> **None of them are documented to solve the AI self-review and policy-bound proof problem.** When an AI coding agent writes a pull request, you shouldn't let the same model family grade its own homework, and you shouldn't rely on scattered PR comments or commit-only review dismissals as your merge proof.
+> The gap we work on is narrower: **a green check can outlive the rules behind it.** GitHub sends no event when a review policy changes, so an open PR can stay green under old rules.
 >
-> **Limpid Gate** isn't another comment bot—it's the **revision-bound merge gate and audit ledger** behind `limpid/gate`. It refuses to merge until one exact `(PR, head SHA, base SHA, policy version)` has fresh customer CI, a clean deterministic secret and prompt-injection scan, structured pass verdicts from **two different non-author model families** on Amazon Bedrock, and an explicit human sign-off. Push one new commit, retarget the base branch, or change the policy, and every piece of old proof goes stale—while monotonic attempt numbers ensure a late result from an older run can never flip the gate back to green.
+> **Limpid Gate** combines four things: a pass tied to one exact `(PR, head SHA, base SHA, policy version)`, a ledger in which a late result from an older run can't replace a newer one, human sign-off on that exact revision, and no customer code run.
 
 ---
 
@@ -37,6 +53,10 @@
 - **Do NOT say:** *"Only Limpid Gate invalidates approvals on new pushes."*
   - **Why:** CodeRabbit re-checks that the PR head has not changed before auto-approving, and GitHub's native branch protection ("Dismiss stale pull request approvals when new commits are pushed") already dismisses PR reviews (including Copilot approvals) on new commits. Our difference is binding **all evidence** (CI + deterministic scan + 2 non-author model families + human sign-off) to **`(PR, head SHA, base SHA, policy version)`** with **monotonic attempt fencing** in an append-only ledger.
 - **Do NOT say (until T-008, T-009, T-011 merge):** That Bedrock reviewers, author-family quorum enforcement, or human sign-off are already live in production.
+- **Do NOT say:** *"First"* or *"only"* about multi-model review, author-family separation, policy-bound reviews, or audit trails.
+  - **Why:** See section 1b.
+- **Do NOT say:** that a rule change turns an old green check red immediately.
+  - **Why:** It takes a GitHub event, a sign-off page visit, or a recovery run.
 - **Do say (accurately framed as planned):** Limpid Gate is designed to **complement** existing AI reviewers—the ledger schema already includes an `external_reviewer` evidence kind, with adapters for tools like CodeRabbit or Copilot planned on the post-hackathon roadmap.
 
 ---
