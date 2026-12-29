@@ -6,6 +6,7 @@ import { MAX_ATTEMPTS } from "../gate/jobs";
 import { ledgerDecider } from "../gate/ledger-decider";
 import { needsReview, policyFromConfig, policyFromTrusted, policyVersion } from "../gate/policy";
 import { reconcileGate, type GateGitHub, type PullSnapshot } from "../gate/reconcile";
+import { parseRepoPolicy } from "../gate/repo-policy";
 import type { ObservedCheckRun, SpikeVerdict } from "../gate/spike";
 import { compareDiff, MAX_DIFF_BYTES } from "../github/app";
 import { createHmac } from "node:crypto";
@@ -309,6 +310,26 @@ describe("the webhook starts the jobs route (T-008b)", () => {
       expect((await handleWebhook(request(`d-${reviewers.length}`), deps)).status).toBe(200);
       expect(kicked).toEqual(reviewers.length ? ["https://preview.example.amplifyapp.com"] : []);
     }
+  });
+
+  it("without reviewers, a policy file that blocks on a scan still kicks the jobs route", async () => {
+    const gh = new FakeGitHub();
+    gh.pull = { ...gh.pull, repoPolicy: parseRepoPolicy("version: 1\nscans: {risky_patterns: block}\n") };
+    const kicked: string[] = [];
+    const store = new MemoryLedgerStore();
+    const deps: WebhookDeps = {
+      secret: SECRET,
+      trusted,
+      ourAppId: OUR_APP,
+      store,
+      github: async () => gh as unknown as RepoGitHub,
+      log: () => {},
+      reviews: { reviewers: [], prices: {}, dailyCapUsd: 1 },
+      kickDrain: async (origin) => void kicked.push(origin),
+    };
+    expect((await handleWebhook(request("d-scan-only"), deps)).status).toBe(200);
+    expect(store.reviewJobs).toHaveLength(1);
+    expect(kicked).toEqual(["https://preview.example.amplifyapp.com"]);
   });
 });
 
