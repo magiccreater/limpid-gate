@@ -18,10 +18,10 @@ export const OPENROUTER_PREFIX = "openrouter/";
 const URL = "https://openrouter.ai/api/v1/chat/completions";
 const NO_USAGE = { inputTokens: 0, outputTokens: 0 };
 
-/** Host and full input window per model, from OpenRouter's endpoint and ZDR lists on 2026-12-29. */
-const ROUTES: Readonly<Record<string, { host: string; inputCeiling: number }>> = {
-  "openrouter/amazon/nova-pro-v1": { host: "amazon-bedrock", inputCeiling: 300 * 1024 },
-  "openrouter/qwen/qwen3-coder": { host: "deepinfra/turbo", inputCeiling: 256 * 1024 },
+/** Host, full input window and the exact names a reply may carry (alias or dated version) per model, from OpenRouter's endpoint and ZDR lists on 2026-12-29. */
+const ROUTES: Readonly<Record<string, { host: string; inputCeiling: number; answersAs: readonly string[] }>> = {
+  "openrouter/amazon/nova-pro-v1": { host: "amazon-bedrock", inputCeiling: 300 * 1024, answersAs: ["amazon/nova-pro-v1"] },
+  "openrouter/qwen/qwen3-coder": { host: "deepinfra/turbo", inputCeiling: 256 * 1024, answersAs: ["qwen/qwen3-coder", "qwen/qwen3-coder-480b-a35b-07-25"] },
 };
 
 interface Completion {
@@ -80,9 +80,8 @@ export function openRouterReviewModel(apiKey: string, prices: PriceTable, send: 
         throw new Error(`OpenRouter returned no valid token usage for ${request.modelId}; refusing an unmetered review`);
       }
       const usage = { inputTokens: input, outputTokens: output };
-      const vendor = slug.slice(0, slug.indexOf("/") + 1);
-      // The quorum counts families, so an answer from another vendor's model must not count as this one's.
-      if (typeof body?.model !== "string" || !body.model.startsWith(vendor)) {
+      // The ledger names the model that reviewed, so an answer from any other must not count as this one's.
+      if (typeof body?.model !== "string" || !route.answersAs.includes(body.model)) {
         return { text: "", error: "OpenRouter answered with a different model", usage };
       }
       const choice = body.choices?.length === 1 ? body.choices[0] : undefined;

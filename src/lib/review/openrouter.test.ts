@@ -56,11 +56,19 @@ describe("OpenRouter reviewers (T-026)", () => {
     ["an error in a 200 body", { error: { code: 502 } }],
     ["no choice", { choices: [] }],
     ["another vendor's model", { model: "qwen/qwen3-coder" }],
+    ["another model from the same vendor", { model: "amazon/nova-lite-v1" }],
     ["no model name", { model: undefined }],
     ["no text", { choices: [{ finish_reason: "stop", message: { content: null } }] }],
     ["not a verdict", { choices: [{ finish_reason: "stop", message: { content: "Looks good!" } }] }],
   ])("test_ac_261: %s is an error, metered at its real usage", async (_name, change) => {
     expect(await review(reply(answer(change)))).toMatchObject({ status: "error", usage: { inputTokens: 1_200, outputTokens: 80 } });
+  });
+
+  it("test_ac_261: accepts Qwen3 Coder under its alias and its dated name, but not a sibling model", async () => {
+    for (const [model, status] of [["qwen/qwen3-coder", "pass"], ["qwen/qwen3-coder-480b-a35b-07-25", "pass"], ["qwen/qwen3-coder-next", "error"]]) {
+      const client = openRouterReviewModel(KEY, PRICES, reply(answer({ model })));
+      expect((await reviewChunk(client, { modelId: QWEN, family: "qwen" }, chunk, { chunkCount: 1 })).status).toBe(status);
+    }
   });
 
   it("test_ac_261: a reply without valid usage is refused and metered at its bound", async () => {
