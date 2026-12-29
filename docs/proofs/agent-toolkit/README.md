@@ -8,6 +8,10 @@ Codex used the installed `aws-amplify` skill and its `backend-sdk-admin.md` and 
 
 The browser check used synthetic evidence for two policy revisions of the same head, a sign-off on the older revision and a superseded attempt. It checked the rendered HTML for private field markers and switched the evidence filter between stale and current attempts. This verifies local behavior only. Capture public deployment evidence separately.
 
+## Creating and deploying the app, 9 to 29 December 2026
+
+The [build record](sessions/2026-12-29-build-and-deploys.txt) lists when Claude Code called the `aws-amplify` skill and every deployment Amplify has recorded for the app. The skill was first called seven minutes before the app was created.
+
 ## What goes here
 
 | File | What it shows |
