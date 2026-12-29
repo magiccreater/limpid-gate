@@ -15,6 +15,8 @@ model_reviews:
   min_distinct_families: 2   # 2 to 5
 scans:
   risky_patterns: block      # or warn (the default)
+  weak_crypto: block         # MD5, SHA-1 and hard-coded keys: always block when AI reviews are on
+  quantum_crypto: warn       # RSA and elliptic-curve: warn (the default) or block
 human_signoff: false         # set to true to require human sign-off on each revision`;
 
 export default function InstallPage() {

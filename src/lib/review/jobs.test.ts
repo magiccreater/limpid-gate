@@ -104,6 +104,8 @@ describe("review jobs (T-008b)", () => {
       ["ci_check", "verify", "pass"],
       ["secret_scan", "limpid-scanner", "pass"],
       ["pattern_scan", "limpid-scanner", "pass"],
+      ["pattern_scan", "limpid-crypto", "pass"],
+      ["pattern_scan", "limpid-quantum", "pass"],
       ["model_review", "anthropic", "pass"],
       ["model_review", "amazon-nova", "pass"],
     ]);
@@ -145,6 +147,8 @@ describe("review jobs (T-008b)", () => {
     const { evidence } = await store.snapshot(store.revisions[0].id);
     expect(evidence.filter((e) => e.kind !== "ci_check").map((e) => [e.kind, e.status])).toEqual([
       ["secret_scan", "fail"],
+      ["pattern_scan", "fail"],
+      ["pattern_scan", "fail"],
       ["pattern_scan", "fail"],
       ["model_review", "fail"],
       ["model_review", "fail"],
@@ -357,11 +361,11 @@ describe("review fixes from Codex's review of #21", () => {
   it("test_ac_114: a review by a model the policy doesn't name never counts toward the quorum", () => {
     const policy = policyFromConfig(trusted, 2, [CLAUDE, NOVA]);
     const ci = { kind: "ci_check" as const, source: "verify", producerAppId: CI, attemptNum: 1, status: "pass" as const, blockingCount: 0, modelFamily: null, counts: true };
-    const scan = (kind: "secret_scan" | "pattern_scan") => ({ kind, source: "limpid-scanner", producerAppId: null, attemptNum: 1, status: "pass" as const, blockingCount: 0, modelFamily: null, counts: true });
+    const scan = (kind: "secret_scan" | "pattern_scan", source = "limpid-scanner") => ({ kind, source, producerAppId: null, attemptNum: 1, status: "pass" as const, blockingCount: 0, modelFamily: null, counts: true });
     const review = (modelId: string, family: "anthropic" | "amazon-nova") => ({ kind: "model_review" as const, source: family, producerAppId: null, attemptNum: 1, status: "pass" as const, blockingCount: 0, modelFamily: family, modelId, counts: true });
-    const evidence = [ci, scan("secret_scan"), scan("pattern_scan"), review(SONNET, "anthropic"), review(NOVA, "amazon-nova")];
+    const evidence = [ci, scan("secret_scan"), scan("pattern_scan"), scan("pattern_scan", "limpid-crypto"), review(SONNET, "anthropic"), review(NOVA, "amazon-nova")];
     expect(evaluateGate({ policy, evidence, signedOff: false }).decision).toBe("pending");
-    expect(evaluateGate({ policy, evidence: [...evidence.slice(0, 3), review(CLAUDE, "anthropic"), review(NOVA, "amazon-nova")], signedOff: false }).decision).toBe("pass");
+    expect(evaluateGate({ policy, evidence: [...evidence.slice(0, 4), review(CLAUDE, "anthropic"), review(NOVA, "amazon-nova")], signedOff: false }).decision).toBe("pass");
     // Without configured models the policy version is unchanged from before this fix.
     expect(policyVersion(policyFromConfig(trusted, 2))).toBe(policyVersion({ ...policyFromConfig(trusted, 2), reviewerModels: [] }));
   });
