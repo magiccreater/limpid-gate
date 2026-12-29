@@ -98,6 +98,7 @@ function repoGitHub(token: string, owner: string, repo: string): RepoGitHub {
         conclusion: r.conclusion,
         producerAppId: r.app?.id ?? null,
         startedAt: r.started_at ?? null,
+        summary: r.output?.summary ?? null,
       }));
       return { runs, complete: list.complete, totalCount: list.totalCount };
     },

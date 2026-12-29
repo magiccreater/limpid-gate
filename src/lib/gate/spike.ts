@@ -31,6 +31,8 @@ export interface ObservedCheckRun {
   producerAppId: number | null;
   /** When the run started (ISO 8601), if GitHub reported it. */
   startedAt?: string | null;
+  /** The text it shows, if GitHub reported it. */
+  summary?: string | null;
 }
 
 export type SpikeVerdict =
