@@ -26,10 +26,10 @@
 - **Blocked (do not claim live reviews work today):**
   - Live Bedrock re-runs of demos #5–#7 (T-022): AWS has refused every Bedrock call from this account (`Error 002`) since 2026-12-19; support case open. The dashboard's recorded demo results are from December 14.
 - **Not yet verified live:**
-  - Full human sign-off flow on preview, scheduled recovery workflow (`recover.yml`) live, production deploy (`-e production`), and friend/beta install time.
+  - Full human sign-off flow on preview, scheduled hourly recovery workflow (`recover.yml`, not turned on yet), production deploy (`-e production`), and friend/beta install time.
 
 **Why GitHub's built-in "Dismiss stale pull request approvals" isn't enough:**
-1. GitHub only tracks human PR reviews per commit—it cannot enforce a quorum of distinct model families or exclude the author's model family.
+1. GitHub counts approvals per commit (including Copilot approvals where an admin enables them)—it cannot enforce a quorum of distinct model families or exclude the author's model family.
 2. Evidence in Limpid Gate is bound to `(pr_id, head_sha, base_sha, policy_version)`—retargeting the base branch or tightening `.limpid.yml` invalidates older passes even on the same commit.
 3. Server-assigned monotonic `attempt_num` rules and versioned decision snapshots prevent late or out-of-order results from older attempts from ever turning the gate green.
 4. CI checks, deterministic scans, Bedrock reviewers, and optional human sign-off combine into one transactional decision with readable reasons.
@@ -66,11 +66,11 @@ Limpid Gate is a new, standalone GitHub App and AWS Amplify Gen 3 web applicatio
 
 ## (e) Cost of Running the App
 
-- **AWS Amplify Gen 3 Hosting & Managed PostgreSQL / Auth:** Running on the Amplify Basic free tier, which has **usage limits and pauses an unused backend** when idle.
-  - [ ] TODO: Measure cold-start wake time after an idle pause, plus current free-tier usage limits.
+- **AWS Amplify Gen 3 Hosting & Managed PostgreSQL / Auth:** Basic free tier ([pricing](https://aws.amazon.com/amplify/pricing/), read 2026-12-29): 100 BCU-hours/month per backend (then paused until the next month), asleep after 5 minutes without traffic, woken by the next request, minimum 0.5 BCU while awake. Usage read on 2026-12-29: **1.49 BCU-hours** this month. Staying awake all month is ~365 BCU-hours, so `recover.yml` was changed to hourly (PR #45).
+  - Single preview wake-up sample after >=9 idle minutes (`/`): request 1 HTTP 200 (`1.327 s` first byte, `2.972 s` total); request 2 (`0.223 s` / `0.258 s`); request 3 (`0.312 s` / `0.346 s`).
 - **Amazon Bedrock (2 distinct model families per PR review, default daily cap `$1.00` USD/installation in `src/lib/server/deps.ts`):**
-  - [ ] TODO: Measure exact input/output tokens, USD cost per PR review, and live-review duration once account-level Bedrock access (`Error 002`) is restored.
-  - [ ] TODO: Record total hackathon spend from AWS Cost Explorer.
+  - Token-estimated cost on very small diffs (not from an AWS bill): **about `$0.0035` per PR** for two reviewers — December 14 preview recording (`src/lib/dashboard/data.ts`): `$0.003547` for PR #5 and `$0.003388` for PR #6 (two reviews each); December 18 local run (`.ai/specs/T-022/spec.md`): `$0.006823` for four calls.
+  - [ ] TODO: Measure live-review duration and confirm billed spend once account-level Bedrock access (`Error 002`) is restored.
 
 ## (f) Category
 

@@ -3,7 +3,7 @@
 > **Video description must start with:** `#AWSAmplifyCompetition`
 > **Audio:** Voiceover only (no copyrighted music).
 > **Target length:** ~2:20 (strictly under 3:00; spoken script below is under 400 words).
-> **Before recording:** Complete the `TODO` items marked below once preview sign-off, Bedrock access (`Error 002`), and production deploy are verified.
+> **Before recording:** Complete the `TODO` items marked below once preview sign-off, Bedrock access, and production deploy are verified.
 
 ---
 
@@ -15,7 +15,7 @@
 | 2 | 0:20–0:45 | Simple 5-point comparison slide: GitHub stale-approval checkbox vs. Limpid Gate | Static slide (no third-party logos/trademarks) |
 | 3 | 0:45–1:25 | Dashboard (`/`) inspecting `codex/v2` (#5) and `codex/v3` (#6), then stepping through **Replay a blocked merge** (v1 → v2 stale → v3) | Ready on preview (uses sanitized Dec 14 recording + local replay) |
 | 4 | 1:25–1:55 | Click **Sign-off status** → `/pr/{owner}/{repo}/{number}`: GitHub sign-in, revision SHAs, reasons, and **Sign off on this revision** | `[TODO: record after full live sign-off verification on preview/production]` |
-| 5 | 1:55–2:15 | Dashboard **Evidence log** and **Review costs** + `/install` page (`Install on your repo`, `.limpid.yml`, required check) | `/install` ready; `[TODO: insert measured live Bedrock cost per PR once Error 002 is resolved]` |
+| 5 | 1:55–2:15 | Dashboard **Evidence log** and **Review costs** + `/install` page (`Install on your repo`, `.limpid.yml`, required check) | `/install` ready; cost figure based on Dec 14 & Dec 18 token estimates |
 | 6 | 2:15–2:30 | Architecture diagram (Next.js on Amplify Gen 3, Managed PostgreSQL + RLS, GitHub App, in-app Bedrock review jobs) + repo URL | Ready |
 
 ---
@@ -30,7 +30,7 @@
 
 ### [0:20 – 0:45] Why GitHub's Checkbox Isn't Enough (Shot 2)
 
-> GitHub's "dismiss stale approvals" only tracks human reviews per commit.
+> GitHub's "dismiss stale approvals" counts approvals per commit, not which model family wrote or reviewed the code.
 >
 > Limpid Gate stays advisory until a repository requires `limpid/gate`, and adds five things: reviews from two non-author model families, evidence tied to both the commit and `.limpid.yml` policy version, server-assigned attempt numbers, one combined verdict with optional human sign-off, and an append-only PostgreSQL ledger.
 
@@ -52,7 +52,7 @@
 
 ### [1:55 – 2:15] Audit Trail, Cost & Install (Shot 5)
 
-> Every attempt stays in the evidence log. Because we never run customer code, Amplify's free tier hosts the app and PostgreSQL ledger, and Bedrock reviews are capped daily—costing *[TODO: insert measured live cost per PR]* per pull request.
+> Every attempt stays in the evidence log. Because we never run customer code, Amplify's free tier hosts the app and PostgreSQL ledger, and two Bedrock reviews on small diffs cost about a third of a cent per pull request, with a daily budget cap.
 >
 > On the Install page, setup is three steps: install the App, commit `.limpid.yml` to your base branch, and require `limpid/gate`.
 
