@@ -19,7 +19,7 @@ Chintan asked (2026-12-29, Jira LAW-25) for a quantum-readiness check before the
 
 ## Acceptance criteria
 - AC-001 (FR-001): Given an added line using one of the listed APIs in TypeScript, Python, Java, Go, C#, Ruby, PHP, shell or JOSE config, then the matching rule is reported with blocking true and a replacement in its message.
-- AC-002 (FR-001): Given removed lines, whole-line comments, prose files (.md, .txt, ...), lockfiles, SHA-256, HMAC-SHA1, `usedforsecurity=False`, a hybrid X25519+ML-KEM line, or a key read from the environment, then no weak-crypto finding is reported.
+- AC-002 (FR-001): Given removed lines, whole-line comments, prose files (.md, .txt, ...), lockfiles, SHA-256, HMAC-SHA1, `usedforsecurity=False`, a line whose code pairs X25519 with ML-KEM, or a key read from the environment, then no weak-crypto finding is reported.
 - AC-003 (FR-001): Given a key the secret rules already reported on the same line, then it isn't reported again; key values are redacted to 4 characters.
 - AC-004 (FR-001): Given one line that uses two weak algorithms, then each rule is reported once.
 - AC-005 (FR-001): Given a 9,000-character line or adversarial repetition, then the scan returns in under 200 ms.
@@ -30,6 +30,7 @@ Chintan asked (2026-12-29, Jira LAW-25) for a quantum-readiness check before the
 - AC-010 (FR-001): The demo diff `demo-weak-crypto.diff` is caught on lines 5, 8, 12 and 17, and its fixed version is clean.
 - AC-011 (FR-004): `scans.weak_crypto` accepts warn and block; anything else makes the file invalid.
 - AC-012 (FR-004): A file can raise warn to block but never lower block; each setting is its own policy version.
+- AC-013 (FR-001): Given a trailing comment such as `// mlkem` or `# usedforsecurity=False`, or the text outside a hashlib call, then the ECC, MD5 and SHA-1 rules still report: the exemptions read only the line's code.
 
 ## Out of scope
 - The full crypto inventory (certificates, network traffic, a migration plan): planned separately, after the hackathon.

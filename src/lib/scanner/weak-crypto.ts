@@ -19,7 +19,7 @@ const PROSE_EXTENSIONS = [".md", ".mdx", ".markdown", ".txt", ".rst", ".adoc"];
 /** A line that is only a comment, in the comment styles most source files use. */
 const COMMENT_LINE_RE = /^\s*(?:\/\/|\/\*|\*|#(?!include|define|if|!|\[)|--|<!--|;;|%|rem\s)/i;
 
-/** Hybrid post-quantum key exchange named on the same line: classical ECC there is intended. */
+/** Hybrid post-quantum key exchange named in the line's code: classical ECC there is intended. */
 const POST_QUANTUM_RE = /\b(?:ml[-_]?kem|mlkem|kyber)/i;
 
 const Q = "[\"'`]"; // any quote
@@ -78,8 +78,37 @@ function hashRes(algo: "md5" | "sha1"): RegExp[] {
 }
 
 const MD5_RES = hashRes("md5");
-/** Python's own opt-out for non-security uses (a cache key, a file id). */
-const NOT_FOR_SECURITY_RE = /\busedforsecurity\s*=\s*False\b/;
+/** Python's own opt-out for non-security uses (a cache key, a file id), as an argument of a hashlib call. */
+const NOT_FOR_SECURITY_RE = /\bhashlib\.(?:md5|sha1|new)\s*\([^)#]{0,200}\busedforsecurity\s*=\s*False\b/;
+
+/** Languages whose comments start with `#` (elsewhere `#` can be code: private fields, preprocessor, attributes). */
+const HASH_COMMENT_EXTENSIONS = [".py", ".sh", ".bash", ".zsh", ".rb", ".pl", ".r", ".yml", ".yaml", ".toml", ".conf", ".cfg", ".ini", ".ps1", ".php", ".tf"];
+
+/**
+ * The line without its trailing comment, so a comment can never switch an exemption on: there is no inline ignore
+ * marker. Quotes are tracked (with backslash escapes) so a `//` or `#` inside a string stays. Linear in the line.
+ */
+export function codeOnly(filePath: string, text: string): string {
+  const lower = filePath.toLowerCase();
+  const hashComments = HASH_COMMENT_EXTENSIONS.some((ext) => lower.endsWith(ext)) || basenameOf(lower) === "dockerfile";
+  let quote: string | null = null;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quote) {
+      if (c === "\\") i++;
+      else if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'" || c === "`") quote = c;
+    else if (c === "/" && (text[i + 1] === "/" || text[i + 1] === "*")) return text.slice(0, i);
+    else if (c === "#" && hashComments) return text.slice(0, i);
+  }
+  return text;
+}
+
+function basenameOf(path: string): string {
+  return path.slice(path.lastIndexOf("/") + 1);
+}
 const SHA1_RES = hashRes("sha1");
 /** PHP's own functions, matched in PHP files only: elsewhere `md5(` is often a local helper's name. */
 const PHP_MD5_RE = /(?<![\w$>:])md5(?:_file)?\s*\(/;
@@ -91,14 +120,14 @@ const KEY_LITERAL_RES: RegExp[] = [
   new RegExp(`\\b(?:AES|ChaCha20(?:_Poly1305)?|Fernet|hmac)\\.new\\s*\\(\\s*b?${Q}([^"'\`]{8,})${Q}`), // PyCryptodome, Python hmac
   new RegExp(`\\bFernet\\s*\\(\\s*b?${Q}([^"'\`]{8,})${Q}`), // Python cryptography
   /\bnew\s+SecretKeySpec\s*\(\s*"([^"]{8,})"/, // Java
-  new RegExp(`\\bjwt\\.(?:sign|verify)\\s*\\(\\s*[A-Za-z_$][\\w$.]{0,64}\\s*,\\s*${Q}([^"'\`]{8,})${Q}`), // jsonwebtoken
+  new RegExp(`\\bjwt\\.(?:sign|verify)\\s*\\(\\s*(?:[A-Za-z_$][\\w$.]{0,64}|\\{[^{}]{0,200}\\})\\s*,\\s*${Q}([^"'\`]{8,})${Q}`), // jsonwebtoken
 ];
 /** A key-named variable or field set to a literal. Group 1 is the value. */
 const KEY_ASSIGN_RE = new RegExp(
   `\\b(?:aes|encryption|encrypt|enc|cipher|crypto|signing|hmac|jwt|master)[_-]?(?:key|secret)\\b${Q}?\\s*[:=]\\s*b?${Q}([^"'\`\\s]{16,})${Q}`,
   "i",
 );
-const PLACEHOLDER_RE = /^(?:your[_-]|example|changeme|placeholder|replace[_-]?me|dummy|test[_-]?|xxxx+|\*{4,}|\$\{.+\}|<.+>)/i;
+const PLACEHOLDER_RE = /^(?:your[_-]|example|changeme|placeholder|replace[_-]?me|dummy|test[_-]?(?:secret|key|token)|xxxx+|\*{4,}|\$\{.+\}|<.+>)/i;
 
 const RULES = {
   rsa: {
@@ -144,10 +173,12 @@ export function scanWeakCrypto(filePath: string, line: number | null, text: stri
   const add = (rule: (typeof RULES)[keyof typeof RULES]) =>
     findings.push({ category: "weak_crypto", severity: rule.severity, filePath, line, ruleId: rule.ruleId, message: rule.message, blocking: true });
 
+  // Exemptions look at code only; the rules themselves still see the whole line.
+  const code = codeOnly(filePath, text);
   const php = filePath.toLowerCase().endsWith(".php");
   if (RSA_RES.some((re) => re.test(text))) add(RULES.rsa);
-  if (!POST_QUANTUM_RE.test(text) && ECC_RES.some((re) => re.test(text))) add(RULES.ecc);
-  const forSecurity = !NOT_FOR_SECURITY_RE.test(text);
+  if (!POST_QUANTUM_RE.test(code) && ECC_RES.some((re) => re.test(text))) add(RULES.ecc);
+  const forSecurity = !(filePath.toLowerCase().endsWith(".py") && NOT_FOR_SECURITY_RE.test(code));
   if (forSecurity && (MD5_RES.some((re) => re.test(text)) || (php && PHP_MD5_RE.test(text)))) add(RULES.md5);
   if (forSecurity && (SHA1_RES.some((re) => re.test(text)) || (php && PHP_SHA1_RE.test(text)))) add(RULES.sha1);
 

@@ -57,6 +57,8 @@ describe("weak-crypto rules (T-027)", () => {
     ["A.java", `SecretKeySpec k = new SecretKeySpec("0123456789abcdef".getBytes(), "AES");`, "crypto/hard-coded-key"],
     ["auth.ts", `const token = jwt.sign(claims, "s3cr3t-signing-value-123");`, "crypto/hard-coded-key"],
     ["config.ts", `export const encryptionKey = "Zm9vYmFyYmF6cXV4cXV1eHh5eg==";`, "crypto/hard-coded-key"],
+    ["auth.ts", `const token = jwt.sign({ sub: user.id, role: "admin" }, "s3cr3t-signing-value-123");`, "crypto/hard-coded-key"],
+    ["config.ts", `const jwtSecret = "test9xK2mP7qR4vW8zL1";`, "crypto/hard-coded-key"],
   ])("AC-001: %s `%s` is flagged as %s", (path, line, ruleId) => {
     expect(rules(path, line)).toContain(ruleId);
   });
@@ -81,7 +83,7 @@ describe("weak-crypto rules (T-027)", () => {
     ["src/a.ts", `createHmac("sha1", secret).update(body).digest("hex")`],
     ["app.py", "mac = hmac.new(key, msg, hashlib.sha1)"],
     ["app.py", "etag = hashlib.md5(body, usedforsecurity=False).hexdigest()"],
-    ["tls.ts", `const groups = ["X25519MLKEM768", "x25519"]; generateKeyPairSync("x25519") // hybrid with ML-KEM`],
+    ["kex.ts", `const classical = generateKeyPairSync("x25519"); const pq = mlkem768.keygen();`],
     ["src/a.ts", "const label = 'rsa'; const name = 'RSA team';"],
     ["src/a.ts", "function md5(s: string) { return s; } const x = md5(input);"],
     ["src/a.ts", "const key = process.env.ENCRYPTION_KEY;"],
@@ -89,6 +91,25 @@ describe("weak-crypto rules (T-027)", () => {
     ["src/a.ts", `createCipheriv("aes-256-gcm", key, iv)`],
   ])("AC-002: %s `%s` is not flagged", (path, line) => {
     expect(rules(path, line)).toEqual([]);
+  });
+
+  it.each([
+    ["auth.ts", `createHash("md5").update(pw); // usedforsecurity=False`, "crypto/md5"],
+    ["auth.py", `digest = hashlib.md5(pw).hexdigest()  # usedforsecurity=False`, "crypto/md5"],
+    ["auth.ts", `jwt.sign(claims, key, { algorithm: "ES256" }); // mlkem`, "crypto/ecc"],
+    ["auth.ts", `jwt.sign(claims, key, { algorithm: "ES256" }); /* hybrid with kyber */`, "crypto/ecc"],
+    ["kex.py", `key = X25519PrivateKey.generate()  # ML-KEM later`, "crypto/ecc"],
+    ["auth.ts", `const h = createHash("sha1"); const usedforsecurity = false;`, "crypto/sha1"],
+  ])("AC-013: a trailing comment or unrelated text can't switch off a rule: %s `%s`", (path, line, ruleId) => {
+    expect(rules(path, line)).toContain(ruleId);
+  });
+
+  it("AC-013: the exemptions read code only, and quoted // or # stays code", async () => {
+    const { codeOnly } = await import("./weak-crypto");
+    expect(codeOnly("a.ts", `fetch("https://x.test/#a") // note`)).toBe(`fetch("https://x.test/#a") `);
+    expect(codeOnly("a.py", `s = "a # b"  # note`)).toBe(`s = "a # b"  `);
+    expect(codeOnly("a.ts", `this.#key = 1; /* c */`)).toBe(`this.#key = 1; `);
+    expect(codeOnly("a.ts", `const s = "say \\"hi\\" // not a comment";`)).toBe(`const s = "say \\"hi\\" // not a comment";`);
   });
 
   it("AC-002: removed lines and lockfiles are never scanned", () => {
