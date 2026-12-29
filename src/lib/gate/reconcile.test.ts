@@ -63,6 +63,14 @@ describe("reconcileGate", () => {
     expect(await reconcileGate(gh, 1, decide, OUR_APP)).toMatchObject({ published: 0, converged: true });
   });
 
+  it("T-007 AC-014: a commit with too many check runs doesn't get another one on every call", async () => {
+    const gh = new FakeGitHub();
+    gh.addCi(A, "success");
+    gh.truncated = true; // the fake's total grows with each publish, as GitHub's does
+    expect(await reconcileGate(gh, 1, trusted, OUR_APP)).toMatchObject({ verdict: "pending", published: 1 });
+    expect(await reconcileGate(gh, 1, trusted, OUR_APP)).toMatchObject({ verdict: "pending", published: 0, converged: true });
+  });
+
   it("T-007 AC-014: text that GitHub stores differently doesn't keep a job from converging", async () => {
     const gh = new FakeGitHub();
     const decide = async (): Promise<SpikeVerdict> => ({ kind: "fail", summary: "One.\nTwo." });

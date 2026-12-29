@@ -104,7 +104,8 @@ export async function reconcileGate(
       : !list.complete
         ? {
             kind: "pending",
-            summary: `This commit has ${list.totalCount} check runs, more than the gate can read, so it stays closed.`,
+            // No count: publishing this adds a check run, so a count would be out of date at once and publish again.
+            summary: "This commit has more check runs than the gate can read, so it stays closed.",
           }
         : Array.isArray(decide)
           ? decideGate(headSha, evidence, decide)
