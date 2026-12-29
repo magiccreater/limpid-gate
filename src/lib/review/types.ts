@@ -44,7 +44,7 @@ export interface ReviewModelResponse {
   usage: TokenUsage;
 }
 
-/** A model behind Bedrock's Converse API (T-008c); faked in tests. */
+/** A model behind Bedrock's Converse API (T-008c) or OpenRouter (T-026); faked in tests. */
 export interface ReviewModel {
   /** Reserve the full input window when a provider cannot count the prompt. */
   inputCeiling?(modelId: string): number | undefined;

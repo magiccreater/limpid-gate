@@ -64,6 +64,12 @@ const FAMILY_RULES: readonly FamilyRule[] = [
   },
 ];
 
+/** OpenRouter reviewer IDs (T-026), listed one by one: any other `openrouter/` ID has no family. */
+const OPENROUTER_FAMILIES: ReadonlyMap<string, ModelFamily> = new Map([
+  ["openrouter/amazon/nova-pro-v1", "amazon-nova"],
+  ["openrouter/qwen/qwen3-coder", "qwen"],
+]);
+
 /**
  * Map a Bedrock model ID or cross-region inference-profile ID to its canonical
  * model family.
@@ -87,6 +93,8 @@ export const modelFamilyOf: ModelFamilyOf = (bedrockModelId: string): ModelFamil
   if (!normalized) {
     return null;
   }
+
+  if (normalized.startsWith("openrouter/")) return OPENROUTER_FAMILIES.get(normalized) ?? null;
 
   for (const prefix of CROSS_REGION_PREFIXES) {
     if (normalized.startsWith(prefix)) {

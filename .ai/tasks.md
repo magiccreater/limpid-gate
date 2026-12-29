@@ -15,6 +15,8 @@ Owners follow the table in `AGENTS.md`. Exit checks come from the plan's schedul
 
 ## Todo
 
+- [ ] T-026 · Reviews through OpenRouter when Bedrock refuses the account · Claude · `.ai/specs/T-026/spec.md` · Code in review. Then: Chintan saves the key on preview, one live check.
+
 - [ ] T-014 · Video and article · `docs/notes/` · Gemini drafts, Claude fact-checks, Chintan records and publishes · Fill every TODO with measured numbers. Measured so far (T-004, two smoke runs): the gate was first observed pending 3.9 s and 4.8 s after GitHub acknowledged the update; ledger and sign-off invalidation not yet measured.
 
 ## Done
