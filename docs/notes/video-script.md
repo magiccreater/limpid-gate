@@ -26,13 +26,13 @@
 
 > Hi, I'm Chintan, and I built Limpid Gate for the AWS Amplify Your Ideas competition.
 >
-> Your coding agent opened 30 pull requests overnight. Who checked them, and did that check still apply after the last push?
+> Your coding agent opened 30 pull requests overnight. This morning they're all green. But green under which rules?
 
 ### [0:20 – 0:45] A Green Check Can Outlive Its Rules (Shot 2)
 
-> Other tools already review with several models, and GitHub can dismiss approvals on a new push. But when the rules change, GitHub sends no event, so a green check can outlive the rules behind it.
+> GitHub can dismiss approvals on a new push. But when your review rules change, it sends no event, so a green check can outlive the rules behind it.
 >
-> Limpid Gate ties every pass to the exact head, base and policy version. Late results can't overwrite newer ones, and a person can sign off on that exact revision. It's advisory until a repository requires `limpid/gate`.
+> Limpid Gate ties every pass to the exact head, base and policy version, and a person can sign off on that exact revision. It's advisory until a repository requires `limpid/gate`.
 
 ### [0:45 – 1:25] Dashboard & Replay: v1 → v2 → v3 (Shot 3)
 

@@ -6,18 +6,20 @@
 
 Your coding agent opened 30 pull requests overnight. This morning they are green. But green under which rules?
 
-I hit this right after enabling real GitHub sign-in on preview. A deploy changed my server's review policy, and the sign-off page for an open demo PR sat on `"updating"`. The webhook handler was fine. **GitHub sends webhooks when something changes on GitHub.** When *our* rules change, or a webhook is missed, no event arrives, so an open PR can keep a green check earned under rules that no longer exist.
+I built **Limpid Gate**, a GitHub App that posts one required check, `limpid/gate`, and turns it green only when tests, scans, AI reviews and, if you want it, a person have all approved the change.
 
-I built **Limpid Gate** so that a pass belongs to one exact revision: the PR, its head commit, its base commit and the policy version. Change any of them and the old pass no longer counts.
+While testing it, I deployed a change to its review rules and opened the page where a person signs off on a pull request. It sat on "updating". The webhook handler was fine. **GitHub sends webhooks when something changes on GitHub.** When *our* rules change, or a webhook is missed, no event arrives, so an open PR can keep a green check earned under rules that no longer exist.
+
+So in Limpid Gate a pass belongs to one exact revision: the PR, its head commit, its base commit and the policy version. Change any of them and the old pass no longer counts.
 
 We close the "no event" hole in two layers:
 
-- **On-demand catch-up (PRs #41, #43):** When a writer opens the sign-off page from our own origin, the server checks whether the ledger is missing or behind GitHub's head, base, or policy version, and tries to reconcile within 8 seconds while respecting any active retry backoff.
+- **On-demand catch-up (PRs #41, #43):** When a writer opens the sign-off page from our own origin, the server compares its records with GitHub's head, base, and the current policy version, and tries to catch up within 8 seconds.
 - **Scheduled recovery (PRs #42, #45):** A GitHub Actions workflow (`.github/workflows/recover.yml`, not turned on yet) runs hourly to redeliver failed webhooks, queue up to five open PRs unchecked for 50 minutes (oldest first), and drain due jobs.
 
 So the withdrawal is not instant. After a rule change, the green check on GitHub stays until the next GitHub event, a sign-off page visit, or, once it is on, a recovery run.
 
-Reviewing PR #42 surfaced a second lesson: **a repository name (`owner/repo`) is not an identity.** After a rename, a new repo can take the old name before the renamed one sends an event. Matching the repo name when closing a PR could close an open PR on the wrong repo, so we switched to GitHub's numeric repository ID.
+Reviewing PR #42 surfaced a second lesson: **a repository name (`owner/repo`) is not an identity.** After a rename, a new repo can take the old name, so matching by name could close the wrong repo's PR. We switched to GitHub's numeric repository ID.
 
 ## The problem: stale proof, scattered signals
 
@@ -30,7 +32,7 @@ Four gaps still bothered me:
 3. **Signals are scattered.** CI checks, secret scans, model reviews, and human sign-off often live in separate places instead of one verdict with clear reasons.
 4. **The record is easy to lose.** Teams need a durable record of the commit, base SHA, policy digest, model families, and human sign-off behind a merge decision.
 
-Limpid Gate's answer is the combination: proof tied to head, base and policy; a PostgreSQL ledger that rejects late results; human sign-off on that exact revision; and no customer code run. It is a GitHub App and AWS Amplify Gen 3 web app (Apache-2.0) that reads pinned CI checks, runs a deterministic diff scanner for secrets and prompt-injection markers, coordinates reviews across at least two non-author model families (Amazon Bedrock by default), and optionally requires live-verified human sign-off before turning `limpid/gate` green.
+Limpid Gate's answer is the combination: proof tied to head, base and policy; a PostgreSQL ledger that rejects late results; human sign-off on that exact revision; and no customer code run. It runs as an AWS Amplify Gen 3 web app (Apache-2.0) that reads pinned CI checks, runs a deterministic diff scanner for secrets and prompt-injection markers, coordinates reviews across at least two non-author model families (Amazon Bedrock by default), and optionally requires live-verified human sign-off before turning `limpid/gate` green.
 
 Limpid Gate is advisory until branch protection or a ruleset makes `limpid/gate` required and requires branches to be up to date.
 
@@ -54,7 +56,7 @@ Anyone can inspect the December 14 recordings and step through a local replay (`
 
 - **False blocks are real.** One failing reviewer blocks the merge. Nova Pro failed v3 on December 14 and passed it on December 18. I chose a wrongly blocked PR over a wrongly merged one, but it costs someone's time.
 - **One declared author per repository.** The author's model family comes from our server's list or from `.limpid.yml` on the base branch, never from a commit line, which anyone can fake. The cost is that a repo whose PRs come from several AI tools can name only one.
-- **Different families are a precaution, not a guarantee.** [One small study](https://stephens.page/blog/fresh-eyes-beat-a-second-family/paper) found that a fresh session of the same model reviewed as well as a second family. I have not measured which catches more here.
+- **Different families are a precaution, not a guarantee.** [One small study](https://stephens.page/blog/fresh-eyes-beat-a-second-family/paper) concluded that most of the gain comes from an independent second look, which a fresh session of the same model also gives. I have not measured which catches more here.
 - **Withdrawal is not instant,** as described above, and hourly recovery is not on yet.
 
 ## What I learned and would do differently

@@ -52,7 +52,8 @@ Section 1 is the 14 December snapshot. These tools are closer to Limpid Gate tha
   - **Why:** CodeRabbit (`CodeRabbit` check run + Pre-Merge Checks), Greptile (`statusCheck: true`), Qodo (via GitHub Actions required check), and Copilot (when org admins opt in to Copilot approvals) can all participate in blocking merges.
 - **Do NOT say:** *"Only Limpid Gate invalidates approvals on new pushes."*
   - **Why:** CodeRabbit re-checks that the PR head has not changed before auto-approving, and GitHub's native branch protection ("Dismiss stale pull request approvals when new commits are pushed") already dismisses PR reviews (including Copilot approvals) on new commits. Our difference is binding **all evidence** (CI + deterministic scan + 2 non-author model families + human sign-off) to **`(PR, head SHA, base SHA, policy version)`** with **monotonic attempt fencing** in an append-only ledger.
-- **Do NOT say (until T-008, T-009, T-011 merge):** That Bedrock reviewers, author-family quorum enforcement, or human sign-off are already live in production.
+- **Do NOT say:** That live model reviews or human sign-off are proven in production.
+  - **Why (2026-12-29):** The code is merged, but AWS refuses this account's Bedrock calls, the OpenRouter route has not run a live review, a full sign-off on preview is unproven, and there is no production deploy yet.
 - **Do NOT say:** *"First"* or *"only"* about multi-model review, author-family separation, policy-bound reviews, or audit trails.
   - **Why:** See section 1b.
 - **Do NOT say:** that a rule change turns an old green check red immediately.
@@ -63,7 +64,7 @@ Section 1 is the 14 December snapshot. These tools are closer to Limpid Gate tha
 
 ## 4. Lineage & Credit (`god-of-code-kit` vs. Limpid Gate)
 
-Limpid Gate's core verification ideas—binding evidence to an exact revision, refusing stale passes, and requiring independent non-author review—originated in our earlier open-source project, `god-of-code-kit`. Limpid Gate is a fresh, standalone GitHub App and web product built from scratch on AWS Amplify Gen 3, Next.js, and PostgreSQL with Row-Level Security, with Amazon Bedrock reviewers planned (T-008). What is new here is the GitHub-native required status check (`limpid/gate`), the append-only `(PR, head SHA, base SHA, policy version)` ledger with server-assigned attempt fencing, the deterministic diff scanner for secrets and prompt injection, and the zero-customer-code-execution architecture that reads customer CI rather than running untrusted code.
+Limpid Gate's core verification ideas—binding evidence to an exact revision, refusing stale passes, and requiring independent non-author review—originated in our earlier open-source project, `god-of-code-kit`. Limpid Gate is a fresh, standalone GitHub App and web product built from scratch on AWS Amplify Gen 3, Next.js, and PostgreSQL with Row-Level Security, with reviewers on Amazon Bedrock and an opt-in OpenRouter route. What is new here is the GitHub-native required status check (`limpid/gate`), the append-only `(PR, head SHA, base SHA, policy version)` ledger with server-assigned attempt fencing, the deterministic diff scanner for secrets and prompt injection, and the zero-customer-code-execution architecture that reads customer CI rather than running untrusted code.
 
 ---
 
