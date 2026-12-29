@@ -8,7 +8,7 @@ const INSTALL_URL = "https://github.com/apps/limpid-gate/installations/new";
 const LIMPID_YML_EXAMPLE = `version: 1
 # GitHub Actions check names that must pass. Replaces LIMPID_TRUSTED_CHECKS for this repository.
 required_ci_checks: [test, lint]
-# Who writes the code: human, anthropic, amazon-nova, openai, mistral, deepseek, qwen, moonshot, meta-llama, google or xai.
+# Who writes the code: human, anthropic, amazon-nova, openai, mistral, deepseek, qwen, moonshot, meta-llama, google, xai or zai.
 # That family's reviews don't count. Without it, a gate with model reviews stays pending.
 author: anthropic
 model_reviews:

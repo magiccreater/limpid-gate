@@ -58,7 +58,8 @@ export type ModelFamily =
   | "moonshot"
   | "meta-llama"
   | "google"
-  | "xai";
+  | "xai"
+  | "zai";
 
 /**
  * Map a Bedrock model id or inference-profile id to its family.

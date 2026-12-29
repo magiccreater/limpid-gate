@@ -85,7 +85,9 @@ export function estimateReviewCost(diff: string, reviewers: Reviewer[], prices: 
   const estimate = reviewers.reduce((sum, r) => {
     const ceiling = model?.inputCeiling?.(r.modelId);
     const inputTokens = ceiling === undefined ? usage.inputTokens : ceiling * plan.chunks.length;
-    return sum + costUsd({ inputTokens, outputTokens: usage.outputTokens }, priceOf(prices, r.modelId));
+    const outputCeiling = model?.outputCeiling?.(r.modelId);
+    const outputTokens = outputCeiling === undefined ? usage.outputTokens : outputCeiling * plan.chunks.length;
+    return sum + costUsd({ inputTokens, outputTokens }, priceOf(prices, r.modelId));
   }, 0);
   return Number(estimate.toFixed(6));
 }
@@ -136,6 +138,7 @@ async function reviewRevision(deps: ReviewRunnerDeps, job: ReviewJob, deadline: 
   if (reviews.reviewers.length === 0) return "reviewed";
 
   let reviewers = reviews.reviewers;
+  let isPublic = false; // until GitHub says so
   if (reviews.requireTrustedAuthor) {
     // The leased job carries a mutable repo name, so re-read GitHub's numeric
     // repo ID and both SHAs before sending code to any paid reviewer.
@@ -146,6 +149,7 @@ async function reviewRevision(deps: ReviewRunnerDeps, job: ReviewJob, deadline: 
     // The gate fails on an invalid file whatever the reviews say, so don't pay for them. Wait rather than finish:
     // the job would otherwise never run if the file is repaired before the gate has seen it broken.
     if (pull.repoPolicy?.kind === "invalid") return { deferUntil: new Date(now().getTime() + INVALID_POLICY_RETRY_MS), reason: `${POLICY_FILE} on the base branch is invalid` };
+    isPublic = pull.isPublic === true;
     const family = resolveAuthor(pull);
     if (!family) return "reviewed";
     reviewers = reviewers.filter(r => r.family !== family && modelFamilyOf(r.modelId) === r.family);
@@ -156,6 +160,12 @@ async function reviewRevision(deps: ReviewRunnerDeps, job: ReviewJob, deadline: 
 
   if (!reviews.model) {
     await recordReviewersWithout(store, job, reviewers, "error", "Reviewer not connected", "No model client is configured for these reviewers.", guard);
+    return "reviewed";
+  }
+
+  if (!isPublic && reviewers.some((r) => reviews.model?.publicOnly?.(r.modelId))) {
+    // Send nothing to any reviewer: the rest could never meet the quorum the operator configured.
+    await recordReviewersWithout(store, job, reviewers, "error", "Private repository not sent", "A configured reviewer's host can't be held to zero data retention, so it may only review public repositories.", guard);
     return "reviewed";
   }
 

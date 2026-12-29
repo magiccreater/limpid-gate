@@ -44,12 +44,18 @@ export function reviewConfig(
   const key = env.OPENROUTER_API_KEY?.trim();
   const viaOpenRouter = (id: string) => id.startsWith(OPENROUTER_PREFIX);
   const bedrock = region && reviewers.some((r) => !viaOpenRouter(r.modelId)) ? bedrockReviewModel(makeClient(region)) : undefined;
-  const openRouter = key && reviewers.some((r) => viaOpenRouter(r.modelId)) ? openRouterReviewModel(key, prices) : undefined;
+  const openRouter = key && reviewers.some((r) => viaOpenRouter(r.modelId)) ? openRouterReviewModel(key) : undefined;
   const clientFor = (id: string) => (viaOpenRouter(id) ? openRouter : bedrock);
   // Every reviewer must count toward the quorum, so one without a client leaves them all unconnected.
   const model: ReviewModel | undefined =
     reviewers.length > 0 && reviewers.every((r) => clientFor(r.modelId))
-      ? { inputCeiling: (id) => clientFor(id)?.inputCeiling?.(id), complete: (request) => clientFor(request.modelId)!.complete(request) }
+      ? {
+          inputCeiling: (id) => clientFor(id)?.inputCeiling?.(id),
+          outputCeiling: (id) => clientFor(id)?.outputCeiling?.(id),
+          timeoutMs: (id) => clientFor(id)?.timeoutMs?.(id),
+          publicOnly: (id) => clientFor(id)?.publicOnly?.(id) ?? false,
+          complete: (request) => clientFor(request.modelId)!.complete(request),
+        }
       : undefined;
   return { reviewers, prices, dailyCapUsd: cap, model, ...(reviewers.length ? { requireTrustedAuthor: true } : {}) };
 }
@@ -92,6 +98,7 @@ async function pullSnapshot(token: string, owner: string, repo: string, pull: Ap
     baseSha: pull.base.sha,
     baseRepoId: pull.base.repo.id,
     baseRepoName: pull.base.repo.full_name,
+    isPublic: pull.base.repo.private === false,
     // The base branch's tip, not the PR: a pull request can't change the rules that judge it.
     repoPolicy: parseRepoPolicy(await readBranchFile(token, owner, repo, POLICY_FILE, pull.base.ref, MAX_POLICY_BYTES, signal)),
   };

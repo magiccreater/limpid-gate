@@ -28,9 +28,9 @@ export const REVIEWER_ALLOW_LIST: readonly string[] = [
   "openai.gpt-oss-120b-1:0",
   "google.gemma-3-27b-it",
   "mistral.devstral-2-123b",
-  // The same two default reviewers through OpenRouter (T-026), for when Bedrock refuses the account.
-  "openrouter/amazon/nova-pro-v1",
-  "openrouter/qwen/qwen3-coder",
+  // Free models through OpenRouter (T-026), for when Bedrock refuses the account.
+  "openrouter/z-ai/glm-5.3:free",
+  "openrouter/prime-intellect/intellect-4:free",
 ];
 
 /**

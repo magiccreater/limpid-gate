@@ -62,12 +62,17 @@ const FAMILY_RULES: readonly FamilyRule[] = [
     family: "xai",
     matches: (provider, model) => provider === "xai" && model.length > 0,
   },
+  {
+    family: "zai",
+    matches: (provider, model) => provider === "zai" && model.length > 0,
+  },
 ];
 
 /** OpenRouter reviewer IDs (T-026), listed one by one: any other `openrouter/` ID has no family. */
 const OPENROUTER_FAMILIES: ReadonlyMap<string, ModelFamily> = new Map([
-  ["openrouter/amazon/nova-pro-v1", "amazon-nova"],
-  ["openrouter/qwen/qwen3-coder", "qwen"],
+  ["openrouter/z-ai/glm-5.3:free", "zai"],
+  // Post-trained from DeepSeek-V4-Flash-Base, so it isn't independent of DeepSeek.
+  ["openrouter/prime-intellect/intellect-4:free", "deepseek"],
 ]);
 
 /**

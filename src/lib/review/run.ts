@@ -93,7 +93,7 @@ async function reviewOne(o: ReviewRunOptions, reviewer: Reviewer, budget: { brea
       }
       const result = await reviewChunk(o.model, reviewer, chunk, {
         chunkCount: plan.chunks.length,
-        timeoutMs: Math.min(o.chunkTimeoutMs ?? DEFAULT_CHUNK_TIMEOUT_MS, remaining),
+        timeoutMs: Math.min(o.chunkTimeoutMs ?? o.model.timeoutMs?.(reviewer.modelId) ?? DEFAULT_CHUNK_TIMEOUT_MS, remaining),
         signal: o.signal,
       });
       results.push(result);

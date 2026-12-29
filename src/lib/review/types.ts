@@ -48,6 +48,12 @@ export interface ReviewModelResponse {
 export interface ReviewModel {
   /** Reserve the full input window when a provider cannot count the prompt. */
   inputCeiling?(modelId: string): number | undefined;
+  /** Output tokens one call may use, when the default is too few (a model that always reasons first). */
+  outputCeiling?(modelId: string): number | undefined;
+  /** How long one call may take, when the default is too short. */
+  timeoutMs?(modelId: string): number | undefined;
+  /** True when the host can't be held to zero retention, so only public code may be sent. */
+  publicOnly?(modelId: string): boolean;
   complete(request: ReviewModelRequest): Promise<ReviewModelResponse>;
 }
 

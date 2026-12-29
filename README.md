@@ -115,7 +115,9 @@ It saves the App's credentials to `.secrets/github-app.json` (mode 600, git-igno
 | `LIMPID_MODEL_PRICES` | JSON with each reviewer's `inputPerMillion` and `outputPerMillion` in USD. A model without a price is refused |
 | `OPENROUTER_API_KEY` | Only for `openrouter/...` reviewers (below) |
 
-Reviews run on Amazon Bedrock by default. If your AWS account can't call Bedrock, name `openrouter/amazon/nova-pro-v1,openrouter/qwen/qwen3-coder` as the reviewers instead. **Pull request diffs then leave your AWS account** for OpenRouter and the model's host (Amazon Bedrock under OpenRouter's account for Nova Pro, DeepInfra for Qwen3 Coder). Each request allows only that host and requires zero data retention. The app never switches services by itself, and changing the reviewers makes every earlier pass stale.
+Reviews run on Amazon Bedrock by default. If your AWS account can't call Bedrock, name `openrouter/z-ai/glm-5.3:free,openrouter/prime-intellect/intellect-4:free` as the reviewers instead, each with a price of 0. Both are free models, and every request refuses to pay, so a model that stops being free fails the review instead of billing you. OpenRouter limits free models to 20 requests a minute and 50 a day (1,000 a day once you have bought $10 of credits); a review uses at least one request per reviewer, and one over the limit fails.
+
+**Pull request diffs then leave your AWS account** for OpenRouter and the model's host (Decart for GLM, Prime Intellect for Intellect 4). Each request allows only that host and denies data collection. GLM's host is also held to zero data retention. Intellect 4's isn't on OpenRouter's zero-retention list, so with it configured the app reviews **public repositories only** and records an error for private ones. The app never switches services by itself, and changing the reviewers makes every earlier pass stale.
 
 For local development put them in `.env.local` (git-ignored) and restart `npm run dev`. For Amplify, `scripts/t004/push-secrets.sh` stores them as secrets on the `preview` environment.
 
@@ -160,7 +162,7 @@ Commit this file to the **base branch** of the repository you protect. Every key
 version: 1
 # GitHub Actions check names that must pass. Replaces LIMPID_TRUSTED_CHECKS for this repository.
 required_ci_checks: [test, lint]
-# Who writes the code: human, anthropic, amazon-nova, openai, mistral, deepseek, qwen, moonshot, meta-llama, google or xai.
+# Who writes the code: human, anthropic, amazon-nova, openai, mistral, deepseek, qwen, moonshot, meta-llama, google, xai or zai.
 # That family's reviews don't count. Without it, a gate with model reviews stays pending.
 author: anthropic
 model_reviews:

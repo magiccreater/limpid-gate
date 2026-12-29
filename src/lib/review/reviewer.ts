@@ -63,9 +63,10 @@ export async function reviewChunk(
   chunk: DiffChunk,
   options: { chunkCount: number; timeoutMs?: number; signal?: AbortSignal; nonce?: string },
 ): Promise<ChunkReview> {
-  const timeoutMs = options.timeoutMs ?? DEFAULT_CHUNK_TIMEOUT_MS;
+  const timeoutMs = options.timeoutMs ?? model.timeoutMs?.(reviewer.modelId) ?? DEFAULT_CHUNK_TIMEOUT_MS;
   const prompt = buildReviewPrompt(chunk, options.chunkCount, options.nonce);
-  const bound = callTokenBound(prompt.system, prompt.user, MAX_OUTPUT_TOKENS, model.inputCeiling?.(reviewer.modelId));
+  const maxOutputTokens = model.outputCeiling?.(reviewer.modelId) ?? MAX_OUTPUT_TOKENS;
+  const bound = callTokenBound(prompt.system, prompt.user, maxOutputTokens, model.inputCeiling?.(reviewer.modelId));
   const controller = new AbortController();
   const onAbort = () => controller.abort(options.signal?.reason ?? new Error("review aborted"));
   if (options.signal?.aborted) onAbort();
@@ -86,7 +87,7 @@ export async function reviewChunk(
     return { status: "error", summary: "", findings: [], usage: NO_USAGE, error: reasonText(controller.signal.reason) };
   }
   try {
-    const call = model.complete({ modelId: reviewer.modelId, system: prompt.system, user: prompt.user, maxOutputTokens: MAX_OUTPUT_TOKENS, signal: controller.signal });
+    const call = model.complete({ modelId: reviewer.modelId, system: prompt.system, user: prompt.user, maxOutputTokens, signal: controller.signal });
     call.catch(() => {}); // if the timeout wins, a later failure of the abandoned call is expected
     // Cancellation first: when both have settled, the race takes the earlier entry.
     const response = await Promise.race([stopped, call]);
