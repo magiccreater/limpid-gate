@@ -59,12 +59,20 @@ function matches(current: ObservedCheckRun | undefined, verdict: SpikeVerdict): 
   return current.status === "completed" && current.conclusion === (verdict.kind === "pass" ? "success" : "failure");
 }
 
+const text = (s: string) => s.replace(/\r\n/g, "\n").trim();
+
+/** Our newest check gives other reasons than the verdict does now, e.g. it still calls a finished check pending. */
+function outdatedText(current: ObservedCheckRun | undefined, verdict: SpikeVerdict): boolean {
+  return typeof current?.summary === "string" && text(current.summary) !== text(verdict.summary);
+}
+
 /**
  * Bring the PR's `limpid/gate` check in line with GitHub's CURRENT state.
  *
  * Every webhook, whatever its type or delivery order, calls this. It never
  * trusts the event payload: it reads the PR's head now and all check runs on
- * it, decides, and publishes only if our newest gate check disagrees. After
+ * it, decides, and publishes only if our newest gate check disagrees, in its
+ * verdict or in the reasons it shows. After
  * publishing it reads again, so a handler that published a stale verdict
  * (because another handler raced it) corrects itself. The last publisher
  * always leaves the verdict that matches the latest state it read.
@@ -103,7 +111,8 @@ export async function reconcileGate(
           : await decide(pull, evidence, ctx);
 
     const newestOurs = ours.sort((a, b) => b.id - a.id)[0];
-    if (matches(newestOurs, verdict)) {
+    // New reasons alone are published once per call: if GitHub stores the text differently, that isn't worth a retry.
+    if (matches(newestOurs, verdict) && (published > 0 || !outdatedText(newestOurs, verdict))) {
       return { prNumber, headSha, verdict: verdict.kind, published, converged: true };
     }
     // A run that stalled past its deadline (its lease may be someone else's now) must not publish.

@@ -239,6 +239,7 @@ export interface ApiCheckRun {
   status: string;
   conclusion: string | null;
   started_at?: string | null;
+  output?: { summary?: string | null };
   app: { id: number } | null;
 }
 
