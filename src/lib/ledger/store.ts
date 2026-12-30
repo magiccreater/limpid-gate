@@ -223,10 +223,10 @@ interface MemJob extends PrRef {
   finishedAt: Date | null;
 }
 
-/** The finding title that marks an invalid reply. A model that copies it only makes its own error final. */
-export const INVALID_REVIEW_TITLE = "Review error";
+/** Marks a finding the server wrote for an invalid reply. Never a title: models write those, but can't add a field (parse.ts). */
+export const INVALID_REPLY = { invalidReply: true } as const;
 
-const isInvalidReview = (findings: unknown) => Array.isArray(findings) && findings.some((f) => (f as { title?: unknown } | null)?.title === INVALID_REVIEW_TITLE);
+const isInvalidReview = (findings: unknown) => Array.isArray(findings) && findings.some((f) => (f as { invalidReply?: unknown } | null)?.invalidReply === true);
 
 interface MemEvidence {
   findings?: unknown;

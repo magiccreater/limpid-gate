@@ -9,7 +9,7 @@
  * it, and a diff too large to review fails it with the reason. Nothing in
  * this file can turn a missing or partial review into a pass.
  */
-import { INVALID_REVIEW_TITLE, type GateLedger } from "../ledger/store";
+import { INVALID_REPLY, type GateLedger } from "../ledger/store";
 import { planChunks, DEFAULT_REVIEW_LIMITS, type ReviewLimits } from "./chunk";
 import { costUsd, priceOf, type PriceTable } from "./cost";
 import { reviewChunk, DEFAULT_CHUNK_TIMEOUT_MS, type ChunkReview } from "./reviewer";
@@ -87,7 +87,7 @@ async function reviewOne(o: ReviewRunOptions, reviewer: Reviewer, budget: { brea
     await o.ledger.finishAttempt(outcome.evidenceId, {
       status: outcome.status,
       blockingCount: outcome.status === "error" ? Math.max(outcome.blockingCount, 1) : outcome.blockingCount,
-      findings: [...outcome.findings, ...outcome.errors.map((error) => ({ severity: "high", file: null, line: null, title: outcome.unavailable ? "Reviewer unavailable" : INVALID_REVIEW_TITLE, detail: error, blocking: true }))],
+      findings: [...outcome.findings, ...outcome.errors.map((error) => ({ severity: "high", file: null, line: null, title: outcome.unavailable ? "Reviewer unavailable" : "Review error", detail: error, blocking: true, ...(outcome.unavailable ? {} : INVALID_REPLY) }))],
       costUsd: outcome.costUsd,
     });
     if (last) return outcome;
