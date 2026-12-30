@@ -10,7 +10,7 @@ On 2026-12-29 Chintan decided to use **free models only**, and on 2026-12-30 to 
 - **The list decides where code goes.** `a|b,c` is two reviewers, the first with a backup. Only listed models are ever called.
 - **A backup steps in for silence, never for a reply.** Over a limit, down, unreachable, refusing the key or too slow counts as no answer. A "fail", an invalid reply or an unmetered one is final, and so is a "fail" on one part of a diff, whatever happens on the next.
 - **A backup is the same family as its reviewer**, so the quorum rule and the gate's evaluation are unchanged: each try is a new attempt in the family's stream and only the latest counts.
-- **No answer from any model:** the errors are recorded, the gate stays closed, and the job is due again after 90 s, 15 min, 2 h and 12 h. A repeat run doesn't ask a reviewer that already gave a verdict. If another reviewer failed the change or gave an invalid reply, there is no repeat.
+- **No answer from any model:** the errors are recorded, the gate stays closed, and the job is due again after 90 s, 15 min, 2 h and 12 h. A repeat run doesn't ask a reviewer that already gave a verdict, even if the server died before it could finish the job. If another reviewer failed the change or gave an invalid reply, there is no repeat.
 - **Changing the list, backups included, is a policy change**, so earlier passes stop counting.
 - **Free only:** OpenRouter requests set their maximum price to zero. Groq has no such field; its free plan refuses requests over the limit.
 - **Data:** neither service can be held to zero retention by a request, and NVIDIA may train on prompts. Hosted models see public repositories only.

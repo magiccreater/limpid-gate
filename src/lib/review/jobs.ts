@@ -26,7 +26,7 @@ import { buildReviewPrompt } from "./prompt";
 import { MAX_OUTPUT_TOKENS } from "./reviewer";
 import { runModelReviews, type ReviewerOutcome } from "./run";
 import { recordScanEvidence, SCANNER_SOURCE } from "./scan-evidence";
-import { QUANTUM_CRYPTO_SOURCE, WEAK_CRYPTO_SOURCE } from "../contracts";
+import { QUANTUM_CRYPTO_SOURCE, WEAK_CRYPTO_SOURCE, type Evidence } from "../contracts";
 import { candidatesOf, type ReviewModel, type Reviewer } from "./types";
 
 /** How long a runner holds a review job. */
@@ -165,12 +165,15 @@ async function reviewRevision(deps: ReviewRunnerDeps, job: ReviewJob, deadline: 
     if (new Set(reviewers.map(r => r.family)).size < needed) return "reviewed";
   }
 
-  if (job.attempts > 0) {
-    // A repeat run: a reviewer that already gave its verdict on this revision isn't asked, or paid, again.
-    const latest = [...latestAttempts(snapshot.evidence).values()].filter((e) => e.kind === "model_review" && (e.status === "pass" || e.status === "fail"));
-    const verdictOf = (r: Reviewer) => latest.find((e) => e.source === r.family && e.modelId != null && candidatesOf(r).includes(e.modelId))?.status;
-    if (reviewers.some((r) => verdictOf(r) === "fail")) return "reviewed"; // nothing the others say can change it
-    reviewers = reviewers.filter((r) => !verdictOf(r));
+  // A reviewer that already answered on this revision isn't asked, or paid, again. The evidence decides, not
+  // `job.attempts`: that stays at 0 if the process died before it could finish the job.
+  const earlier = [...latestAttempts(snapshot.evidence).values()].filter((e) => e.kind === "model_review");
+  if (earlier.length > 0) {
+    const invalid = await store.invalidReviews(job.revisionId);
+    const latestOf = (r: Reviewer) => earlier.find((e) => e.source === r.family && e.modelId != null && candidatesOf(r).includes(e.modelId));
+    const isFinal = (e?: Evidence) => e?.status === "fail" || (e?.status === "error" && invalid.some((i) => i.source === e.source && i.attemptNum === e.attemptNum));
+    if (reviewers.some((r) => isFinal(latestOf(r)))) return "reviewed"; // nothing the others say can change it
+    reviewers = reviewers.filter((r) => latestOf(r)?.status !== "pass");
     if (reviewers.length === 0) return "reviewed";
   }
 

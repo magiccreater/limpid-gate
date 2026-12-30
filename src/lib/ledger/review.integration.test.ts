@@ -55,6 +55,15 @@ describe.skipIf(!RUN)("T-008b review queue and budget (local stack)", () => {
     for (const [fn, args] of calls) expect(`${fn}: ${(await anon.rpc(fn, args)).error?.code}`).toBe(`${fn}: 42501`);
   });
 
+  it("test_ac_272: an invalid reply is told apart from a reviewer that never answered", async () => {
+    const r = await revision();
+    for (const [source, title] of [["nvidia", "Reviewer unavailable"], ["qwen", "Review error"]]) {
+      const { evidenceId } = await store.startAttempt(r.revisionId, "model_review", source, `test/${source}`);
+      await store.finishAttempt(evidenceId, { status: "error", blockingCount: 1, findings: [{ severity: "high", file: null, line: null, title, detail: "d", blocking: true }] });
+    }
+    expect(await store.invalidReviews(r.revisionId)).toEqual([{ source: "qwen", attemptNum: 1 }]);
+  });
+
   it("test_ac_112: one review job per revision; a lease keeps it with one runner, and only the holder records", async () => {
     const r = await revision();
     const id = await store.enqueueReview(r.revisionId);

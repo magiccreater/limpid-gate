@@ -268,6 +268,30 @@ describe("backup models (T-026)", () => {
     expect(evidence.filter((e) => e.kind === "model_review").map((e) => e.status)).toEqual(["error", "error"]);
   });
 
+  it.each([
+    ["a fail", FAIL, [ultra, qwen], []],
+    ["an invalid reply", "Looks good!", [ultra, qwen], []],
+    ["a pass", PASS, [ultra, qwen], [qwen]],
+  ])("test_ac_272: when the server dies before the job is finished, %s already recorded still stands", async (_name, reply, first, second) => {
+    const service = services({ [ultra]: reply, [qwen]: 429 });
+    const store = new MemoryLedgerStore();
+    const { revisionId } = await store.syncRevision(revisionKey);
+    await store.enqueueReview(revisionId);
+    const reviews: ReviewConfig = { reviewers, model: { ...hostedReviewModel(KEYS, service.send), publicOnly: () => false }, prices: PRICES, dailyCapUsd: 1 };
+    const run = (at: number) => runReviewJobs({ store, github: async () => ({ compareDiff: async () => DIFF }), reviews, log: () => {} }, { now: () => new Date(at) });
+    const start = Date.now() + 1_000;
+    const died = vi.spyOn(store, "finishReviewJob").mockRejectedValueOnce(new Error("the server died"));
+    await expect(run(start)).rejects.toThrow("the server died");
+    died.mockRestore();
+    expect(store.reviewJobs[0]).toMatchObject({ status: "pending", attempts: 0 });
+    expect([...service.asked].sort()).toEqual([...first].sort());
+    service.asked.length = 0;
+    delete service.behaviour[ultra];
+    delete service.behaviour[qwen];
+    expect((await run(start + 60 * 60_000)).reviewed).toHaveLength(1);
+    expect(service.asked).toEqual(second);
+  });
+
   it("test_ac_272: a repeat run ends at once when a reviewer already failed the revision", async () => {
     const service = services({});
     const store = new MemoryLedgerStore();
