@@ -46,6 +46,8 @@ export function ledgerDecider(
   store: GateLedger & Partial<Pick<ReviewQueue, "enqueueReview">>,
   ref: { githubInstallationId: number; owner: string; repo: string },
   configured: GatePolicy,
+  /** Called once this revision's scan and reviews are queued, so the caller can start the jobs route. */
+  onReviewQueued?: () => void,
 ): Decider {
   return async (pull, evidenceRuns, ctx: ReconcileContext = {}) => {
     const guard = () => {
@@ -85,6 +87,7 @@ export function ledgerDecider(
       if (!store.enqueueReview) throw new Error("this policy needs reviews, but the ledger has no review queue");
       guard();
       await store.enqueueReview(revisionId);
+      onReviewQueued?.();
     }
 
     // Oldest first, so a list read in one go never marks a run late.
