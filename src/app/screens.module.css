@@ -6,6 +6,7 @@
 }
 
 .topbar {
+  --focus: #6ee7c7;
   background: #111e30;
   color: #d6dfeb;
   height: auto;
@@ -399,5 +400,19 @@
   .card,
   .stepCard {
     padding: 16px;
+  }
+}
+
+@media (max-width: 900px) {
+  .brandLink,
+  .navLink,
+  .authBtn,
+  .primaryBtn,
+  .secondaryBtn {
+    min-height: 44px;
+  }
+  .navLink {
+    display: inline-flex;
+    align-items: center;
   }
 }

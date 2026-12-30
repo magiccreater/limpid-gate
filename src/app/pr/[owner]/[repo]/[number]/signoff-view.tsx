@@ -223,6 +223,9 @@ export function SignoffScreen({ owner, repo, number }: SignoffClientProps) {
         {screen.kind === "loading" && (
           <section className={styles.card} role="status" aria-live="polite">
             <p>Checking pull request status with GitHub… This may take a few seconds.</p>
+            <noscript>
+              <p>Sign-off needs JavaScript. Without it, open the pull request on GitHub to see its checks.</p>
+            </noscript>
           </section>
         )}
 
