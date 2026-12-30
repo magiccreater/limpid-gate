@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { evaluateGate } from "../gate/evaluate";
 import { policyFromConfig, policyVersion } from "../gate/policy";
 import { modelFamilyOf } from "../models/registry";
-import { MemoryLedgerStore } from "../ledger/store";
+import { INVALID_REPLY, MemoryLedgerStore } from "../ledger/store";
 import { reviewConfig } from "../server/deps";
 import { parseReviewerIds, resolveReviewers, REVIEWER_ALLOW_LIST } from "./allowlist";
 import { numberDiffLines } from "./chunk";
@@ -315,6 +315,22 @@ describe("backup models (T-026)", () => {
     down = false;
     expect((await run(start + UNAVAILABLE_RETRY_MS[0])).reviewed).toHaveLength(1);
     expect(asked).toEqual([qwen, qwen]);
+  });
+
+  it.each([
+    ["fail", { status: "fail" as const, blockingCount: 1, findings: [] }],
+    ["invalid reply", { status: "error" as const, blockingCount: 1, findings: [INVALID_REPLY] }],
+  ])("test_ac_272: a backup's %s still stands after that backup is taken off the list", async (_name, result) => {
+    const service = services({});
+    const store = new MemoryLedgerStore();
+    const { revisionId } = await store.syncRevision(revisionKey);
+    await store.enqueueReview(revisionId);
+    const { evidenceId } = await store.startAttempt(revisionId, "model_review", "nvidia", SUPER);
+    await store.finishAttempt(evidenceId, result);
+    const shorter = resolveReviewers([ULTRA, QWEN], PRICES);
+    const reviews: ReviewConfig = { reviewers: shorter, model: { ...hostedReviewModel(KEYS, service.send), publicOnly: () => false }, prices: PRICES, dailyCapUsd: 1 };
+    expect((await runReviewJobs({ store, github: async () => ({ compareDiff: async () => DIFF }), reviews, log: () => {} })).reviewed).toHaveLength(1);
+    expect(service.asked).toEqual([]);
   });
 
   it("test_ac_272: a repeat run ends at once when a reviewer already failed the revision", async () => {
