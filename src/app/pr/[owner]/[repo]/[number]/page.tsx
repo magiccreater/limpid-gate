@@ -1,4 +1,7 @@
 import { Suspense } from "react";
+import { notFound } from "next/navigation";
+import { isPullNumber } from "../../../../../lib/dashboard/signoff-client";
+import { StatusPage } from "../../../../status-page";
 import { SignoffScreen } from "./signoff-view";
 
 type PageProps = {
@@ -7,6 +10,7 @@ type PageProps = {
 
 async function SignoffParams({ params }: PageProps) {
   const { owner, repo, number } = await params;
+  if (!isPullNumber(number)) notFound();
   return <SignoffScreen owner={owner} repo={repo} number={number} />;
 }
 
@@ -14,9 +18,11 @@ export default function PrSignoffPage({ params }: PageProps) {
   return (
     <Suspense
       fallback={
-        <main className="loading" role="status">
-          Loading sign-off status…
-        </main>
+        <div className="streamFallback">
+          <StatusPage title="Pull request sign-off" role="status">
+            <p>Loading sign-off status…</p>
+          </StatusPage>
+        </div>
       }
     >
       <SignoffParams params={params} />
