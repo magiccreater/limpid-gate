@@ -21,6 +21,9 @@ export default function PrSignoffPage({ params }: PageProps) {
         <div className="streamFallback">
           <StatusPage title="Pull request sign-off" role="status">
             <p>Loading sign-off status…</p>
+            <noscript>
+              <p>Sign-off needs JavaScript. If this message stays, check the address: a pull request number has only digits.</p>
+            </noscript>
           </StatusPage>
         </div>
       }
