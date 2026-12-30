@@ -20,9 +20,9 @@ Owner's decision, 2026-12-31: nobody else may use the operator's AI. Everyone el
 ## API: `/api/repos/{owner}/{repo}/ai-keys`
 Signed-in GitHub account with **admin** permission on the repository, checked live on every request. One 404 answer for "no such repository", "not installed" and "not an admin", as in sign-off. PUT and DELETE need `sec-fetch-site: same-origin`. Replies are `private, no-store`.
 
-- `GET` → 200 `KeysView`: `{ "mode": "own" | "operator", "canSave": boolean, "services": [{ "service": "OpenRouter" | "Groq", "savedAt": string | null }] }`. `services` lists what the configured reviewers need. `canSave` is false in operator mode or without a master key.
-- `PUT` `{ "service": "OpenRouter" | "Groq", "key": string }` → 200 `KeysView`. The key is trimmed: 20 to 300 printable ASCII characters without spaces, else 400 `{ "error": "bad_request", "message": string }`. Operator mode: 409 `{ "error": "operator" }`.
-- `DELETE` `{ "service": ... }` → 200 `KeysView`; deleting a missing key is fine.
+- `GET` → 200 `KeysView`: `{ "mode": "own" | "operator", "canSave": boolean, "blocked": "bedrock" | null, "services": [{ "service": "OpenRouter" | "Groq", "savedAt": string | null }] }`. `services` lists what the configured reviewers need. `canSave` is false in operator mode or without a master key; GET still answers 200 then. `blocked` is `"bedrock"` when an unlisted installation can't be reviewed because a configured reviewer or backup is a Bedrock model. In operator mode, or without a master key, `savedAt` still shows keys stored earlier, so an admin can see and remove them; they are never used.
+- `PUT` `{ "service": "OpenRouter" | "Groq", "key": string }` → 200 `KeysView`. The key is trimmed: 20 to 300 printable ASCII characters without spaces, else 400 `{ "error": "bad_request", "message": string }`. Operator mode: 409 `{ "error": "operator" }`. No master key: 503 `not_configured`. A service no configured reviewer uses: 400.
+- `DELETE` `{ "service": ... }` → 200 `KeysView`; deleting a missing key is fine. It always works for an admin, in operator mode and without a master key too.
 - Errors: 401 `signed_out`, 403 `no_github_account` or `cross_site`, 404 `not_found`, 503 `not_configured`, 502 `unavailable`; each with `error`, and `message` where a person needs one.
 
 The key is not tried out when it is saved. A refused key shows up as "Reviewer unavailable" on the pull request.

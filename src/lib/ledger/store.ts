@@ -124,6 +124,8 @@ export interface GateLedger {
   snapshot(revisionId: number): Promise<RevisionSnapshot>;
   /** The model-review attempts whose reply was invalid. Unlike a reviewer that never answered, those aren't asked again. */
   invalidReviews(revisionId: number): Promise<{ source: string; attemptNum: number }[]>;
+  /** The model-review attempts that only say the repository has no usable AI keys (T-029). */
+  keylessReviews(revisionId: number): Promise<{ source: string; attemptNum: number }[]>;
   /** Appends the decision evaluated from the snapshot at `version`, unless it's stale or unchanged. */
   recordDecision(revisionId: number, version: number, result: GateResult): Promise<DecisionWrite>;
 }
@@ -170,7 +172,22 @@ export interface ReviewQueue {
   settleJobSpend(jobId: number, reservationId: string, actualUsd: number, overage?: boolean): Promise<boolean>;
 }
 
-export interface LedgerStore extends GateLedger, ReviewQueue {
+/** A repository under one installation, by GitHub's ids: names can be changed and reused. */
+export interface RepoId {
+  githubInstallationId: number;
+  githubRepoId: number;
+}
+
+/** Repositories' own AI keys (T-029), always encrypted: see ai-keys/vault.ts. */
+export interface AiKeyStore {
+  aiKeys(repo: RepoId): Promise<{ service: string; sealed: string; savedAt: string }[]>;
+  /** Saves or replaces the repository's key for one service. */
+  saveAiKey(repo: RepoId, service: string, sealed: string): Promise<void>;
+  /** Deleting a key that isn't there is fine. */
+  deleteAiKey(repo: RepoId, service: string): Promise<void>;
+}
+
+export interface LedgerStore extends GateLedger, ReviewQueue, AiKeyStore {
   claimDelivery(deliveryId: string, event: string): Promise<DeliveryClaim>;
   /** Never downgrades a processed delivery to failed. */
   finishDelivery(deliveryId: string, result: { ok: true } | { ok: false; error: string }): Promise<void>;
@@ -226,7 +243,10 @@ interface MemJob extends PrRef {
 /** Marks a finding the server wrote for an invalid reply. Never a title: models write those, but can't add a field (parse.ts). */
 export const INVALID_REPLY = { invalidReply: true } as const;
 
-const isInvalidReview = (findings: unknown) => Array.isArray(findings) && findings.some((f) => (f as { invalidReply?: unknown } | null)?.invalidReply === true);
+/** Marks the error of a review that wasn't asked for, because the repository has no usable AI keys. Not final, unlike INVALID_REPLY. */
+export const NO_AI_KEY = { noAiKey: true } as const;
+
+const isMarked = (findings: unknown, mark: "invalidReply" | "noAiKey") => Array.isArray(findings) && findings.some((f) => (f as Record<string, unknown> | null)?.[mark] === true);
 
 interface MemEvidence {
   findings?: unknown;
@@ -353,10 +373,33 @@ export class MemoryLedgerStore implements LedgerStore {
     return "recorded" as const;
   }
 
-  async invalidReviews(revisionId: number) {
+  private markedReviews(revisionId: number, mark: "invalidReply" | "noAiKey") {
     return this.evidence
-      .filter((e) => e.revisionId === revisionId && e.kind === "model_review" && e.status === "error" && isInvalidReview(e.findings))
+      .filter((e) => e.revisionId === revisionId && e.kind === "model_review" && e.status === "error" && isMarked(e.findings, mark))
       .map(({ source, attemptNum }) => ({ source, attemptNum }));
+  }
+
+  async invalidReviews(revisionId: number) {
+    return this.markedReviews(revisionId, "invalidReply");
+  }
+
+  async keylessReviews(revisionId: number) {
+    return this.markedReviews(revisionId, "noAiKey");
+  }
+
+  keys = new Map<string, { service: string; sealed: string; savedAt: string }>();
+
+  async aiKeys(repo: RepoId) {
+    const prefix = `${repo.githubInstallationId}:${repo.githubRepoId}:`;
+    return [...this.keys].filter(([k]) => k.startsWith(prefix)).map(([, row]) => ({ ...row }));
+  }
+
+  async saveAiKey(repo: RepoId, service: string, sealed: string) {
+    this.keys.set(`${repo.githubInstallationId}:${repo.githubRepoId}:${service}`, { service, sealed, savedAt: this.clock().toISOString() });
+  }
+
+  async deleteAiKey(repo: RepoId, service: string) {
+    this.keys.delete(`${repo.githubInstallationId}:${repo.githubRepoId}:${service}`);
   }
 
   async currentRevision(githubInstallationId: number, githubRepoId: number, prNumber: number): Promise<CurrentRevision | null> {
@@ -839,10 +882,40 @@ export class PostgresLedgerStore implements LedgerStore {
   }
 
   async invalidReviews(revisionId: number) {
+    return this.markedReviews(revisionId, "invalidReply");
+  }
+
+  async keylessReviews(revisionId: number) {
+    return this.markedReviews(revisionId, "noAiKey");
+  }
+
+  async aiKeys(repo: RepoId) {
+    const { data, error } = await this.db
+      .from("repo_ai_keys")
+      .select("service, sealed_key, saved_at")
+      .match({ github_installation_id: repo.githubInstallationId, github_repo_id: repo.githubRepoId });
+    check(error, "read AI keys");
+    return (data as { service: string; sealed_key: string; saved_at: string }[]).map((r) => ({ service: r.service, sealed: r.sealed_key, savedAt: new Date(r.saved_at).toISOString() }));
+  }
+
+  async saveAiKey(repo: RepoId, service: string, sealed: string) {
+    const { error } = await this.db.rpc("limpid_save_ai_key", { p_installation: repo.githubInstallationId, p_github_repo: repo.githubRepoId, p_service: service, p_sealed: sealed });
+    check(error, "save AI key");
+  }
+
+  async deleteAiKey(repo: RepoId, service: string) {
+    const { error } = await this.db
+      .from("repo_ai_keys")
+      .delete()
+      .match({ github_installation_id: repo.githubInstallationId, github_repo_id: repo.githubRepoId, service });
+    check(error, "delete AI key");
+  }
+
+  private async markedReviews(revisionId: number, mark: "invalidReply" | "noAiKey") {
     const { data, error } = await this.db.from("evidence").select("source, attempt_num, findings").eq("revision_id", revisionId).eq("kind", "model_review").eq("status", "error");
-    check(error, "read invalid reviews");
+    check(error, "read model reviews");
     return (data as { source: string; attempt_num: number; findings: unknown }[])
-      .filter((e) => isInvalidReview(e.findings))
+      .filter((e) => isMarked(e.findings, mark))
       .map((e) => ({ source: e.source, attemptNum: Number(e.attempt_num) }));
   }
 

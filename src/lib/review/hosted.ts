@@ -139,8 +139,9 @@ export function hostedReviewModel(keys: Partial<Record<HostedService, string>>, 
           redirect: "error",
           signal: request.signal,
         });
-      } catch (e) {
-        if (request.signal.aborted) throw e; // reviewChunk knows whether this was its timeout or the job ending
+      } catch {
+        // reviewChunk knows whether this was its timeout or the job ending. Never rethrow what fetch threw: it can quote a header.
+        if (request.signal.aborted) throw request.signal.reason;
         throw new ReviewerUnavailable(`${r.service} could not be reached`);
       }
       if (!response.ok) {
@@ -148,7 +149,13 @@ export function hostedReviewModel(keys: Partial<Record<HostedService, string>>, 
         const error = `${r.service} refused the review (HTTP ${response.status})`;
         throw NO_ANSWER.has(response.status) || response.status >= 500 ? new ReviewerUnavailable(error) : new Error(error);
       }
-      const body = (await response.json()) as Completion | null;
+      let body: Completion | null;
+      try {
+        body = (await response.json()) as Completion | null;
+      } catch {
+        if (request.signal.aborted) throw request.signal.reason;
+        throw new Error(`${r.service} sent a reply that isn't JSON`); // the parser's own message quotes the reply
+      }
       const input = body?.usage?.prompt_tokens;
       const output = body?.usage?.completion_tokens;
       if (!isCount(input) || !isCount(output)) {
@@ -164,6 +171,8 @@ export function hostedReviewModel(keys: Partial<Record<HostedService, string>>, 
         return { text: "", error: `Incomplete ${r.service} review`, usage };
       }
       const text = choice.message?.content;
+      // A finding can quote the change, and the change can contain this key. Never store it.
+      if (typeof text === "string" && text.includes(key)) return { text: "", error: `${r.service} repeated a secret in its reply`, usage };
       return { text: typeof text === "string" ? text : "", usage };
     },
   };

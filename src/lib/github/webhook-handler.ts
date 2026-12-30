@@ -39,6 +39,8 @@ export interface RepoGitHub extends GateGitHub {
   openPullsForCommit(sha: string, signal?: AbortSignal): Promise<number[]>;
   /** The base...head diff, or null when it's too large for GitHub to give or for us to review (T-008b). */
   compareDiff?(base: string, head: string, signal?: AbortSignal): Promise<string | null>;
+  /** The App's installation the repository is under now, or null (T-029). */
+  installation?(signal?: AbortSignal): Promise<number | null>;
 }
 
 export interface WebhookDeps {
