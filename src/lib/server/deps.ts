@@ -40,6 +40,8 @@ export function reviewConfig(
   const reviewers = resolveReviewers(parseReviewerIds(env.LIMPID_REVIEWER_MODELS), prices);
   const cap = env.LIMPID_REVIEW_DAILY_CAP_USD === undefined ? DEFAULT_REVIEW_DAILY_CAP_USD : Number(env.LIMPID_REVIEW_DAILY_CAP_USD);
   if (!Number.isFinite(cap) || cap < 0) throw new Error("LIMPID_REVIEW_DAILY_CAP_USD must be a non-negative number");
+  const skip = env.LIMPID_SKIP_BLOCKED_REVIEWS?.trim() || "false";
+  if (skip !== "true" && skip !== "false") throw new Error("LIMPID_SKIP_BLOCKED_REVIEWS must be true or false");
   const region = env.BEDROCK_REGION?.trim();
   const key = env.OPENROUTER_API_KEY?.trim();
   const viaOpenRouter = (id: string) => id.startsWith(OPENROUTER_PREFIX);
@@ -51,7 +53,7 @@ export function reviewConfig(
     reviewers.length > 0 && reviewers.every((r) => clientFor(r.modelId))
       ? { inputCeiling: (id) => clientFor(id)?.inputCeiling?.(id), complete: (request) => clientFor(request.modelId)!.complete(request) }
       : undefined;
-  return { reviewers, prices, dailyCapUsd: cap, model, ...(reviewers.length ? { requireTrustedAuthor: true } : {}) };
+  return { reviewers, prices, dailyCapUsd: cap, model, ...(reviewers.length ? { requireTrustedAuthor: true } : {}), ...(skip === "true" ? { skipBlocked: true } : {}) };
 }
 
 /** Start this app's jobs route and stop waiting once the request is on its way. */

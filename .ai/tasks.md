@@ -19,6 +19,7 @@ Owners follow the table in `AGENTS.md`. Exit checks come from the plan's schedul
 
 - [ ] T-026 · Reviews through OpenRouter when Bedrock refuses the account · Claude · `.ai/specs/T-026/spec.md` · Merged in #48 and deployed; the key is set on preview. Chintan decided on 2026-12-29 to use free models only, so preview still names the Bedrock pair. Left: test the free models, add routes for the two chosen, then one live check.
 
+- [ ] T-028 · Skip model reviews of a change a scan already blocks · Claude · `.ai/specs/T-028/spec.md` · Off by default. Left: Gemini review, merge.
 - [ ] T-014 · Video and article · `docs/notes/` · Gemini drafts, Claude fact-checks, Chintan records and publishes · Fill every TODO with measured numbers. Measured so far (T-004, two smoke runs): the gate was first observed pending 3.9 s and 4.8 s after GitHub acknowledged the update; ledger and sign-off invalidation not yet measured.
 
 ## Done
