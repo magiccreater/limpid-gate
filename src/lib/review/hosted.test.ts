@@ -247,6 +247,27 @@ describe("backup models (T-026)", () => {
     expect(evidence.filter((e) => e.source === "nvidia").map((e) => [e.modelId, e.status, e.blockingCount])).toEqual([[ULTRA, "fail", 1]]);
   });
 
+  it.each([
+    ["an invalid reply", "Looks good!"],
+    ["a fail that cites no changed line", JSON.stringify({ verdict: "fail", summary: "bad", findings: [{ severity: "high", file: "a.ts", line: 999, title: "t", detail: "d", blocking: true }] })],
+  ])("test_ac_272: %s is not asked for again because the other reviewer was silent", async (_name, reply) => {
+    const service = services({ [ultra]: reply, [qwen]: 429 });
+    const store = new MemoryLedgerStore();
+    const { revisionId } = await store.syncRevision(revisionKey);
+    await store.enqueueReview(revisionId);
+    const reviews: ReviewConfig = { reviewers, model: { ...hostedReviewModel(KEYS, service.send), publicOnly: () => false }, prices: PRICES, dailyCapUsd: 1 };
+    const run = (at: number) => runReviewJobs({ store, github: async () => ({ compareDiff: async () => DIFF }), reviews, log: () => {} }, { now: () => new Date(at) });
+    const start = Date.now() + 1_000;
+    expect((await run(start)).reviewed).toHaveLength(1);
+    service.asked.length = 0;
+    delete service.behaviour[ultra];
+    delete service.behaviour[qwen];
+    await run(start + UNAVAILABLE_RETRY_MS[0]);
+    expect(service.asked).toEqual([]);
+    const { evidence } = await store.snapshot(revisionId);
+    expect(evidence.filter((e) => e.kind === "model_review").map((e) => e.status)).toEqual(["error", "error"]);
+  });
+
   it("test_ac_272: a repeat run ends at once when a reviewer already failed the revision", async () => {
     const service = services({});
     const store = new MemoryLedgerStore();

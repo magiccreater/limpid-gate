@@ -253,8 +253,9 @@ async function reviewRevision(deps: ReviewRunnerDeps, job: ReviewJob, deadline: 
     await store.settleJobSpend(job.id, reservation, Number(spent.toFixed(6)), overage);
   }
   const silent = outcomes.filter((r) => r.unavailable);
-  // The errors are recorded, so the gate is closed meanwhile. A failed review is final whatever the others say.
-  if (silent.length > 0 && !outcomes.some((r) => r.status === "fail")) {
+  // The errors are recorded, so the gate is closed meanwhile. A "fail" or an invalid reply is final whatever the
+  // others say, so a repeat is worth it only if every reviewer that did answer passed.
+  if (silent.length > 0 && outcomes.every((r) => r.unavailable || r.status === "pass")) {
     return { unavailable: `no answer from ${silent.map((r) => r.reviewer.family).join(", ")}` };
   }
   return "reviewed";
