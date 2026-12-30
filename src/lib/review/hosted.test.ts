@@ -226,14 +226,14 @@ describe("backup models (T-026)", () => {
     expect((await gateAfter({ [ultra]: 429, [backup]: 429 })).decision).toBe("fail");
   });
 
-  it("test_ac_271: a fail on one part of a diff is final even if the model then runs out", async () => {
+  it.each([["runs out", 429], ["answers with nonsense", 200]])("test_ac_271: a fail on one part of a diff is final even if the model then %s", async (_name, then) => {
     const parts = DIFF + DIFF.replaceAll("a.ts", "b.ts");
     const asked: string[] = [];
     const send = vi.fn<typeof fetch>(async (_url, init) => {
       const { model, messages } = JSON.parse(String(init?.body));
       asked.push(model);
       const first = messages[1].content.includes("+++ b/a.ts");
-      if (model === ultra && !first) return new Response("{}", { status: 429 });
+      if (model === ultra && !first) return new Response(JSON.stringify(answer({ choices: [{ finish_reason: "stop", message: { content: "Looks good!" } }] })), { status: then });
       return new Response(JSON.stringify(answer({ model, choices: [{ finish_reason: "stop", message: { content: model === ultra ? FAIL : PASS } }] })));
     });
     const store = new MemoryLedgerStore();
@@ -261,7 +261,7 @@ describe("backup models (T-026)", () => {
     expect(service.asked).toEqual([]);
   });
 
-  it("test_ac_272: with with no answer the job runs again later, asks only the silent reviewer, and gives up in the end", async () => {
+  it("test_ac_272: with no answer the job runs again later, asks only the silent reviewer, and gives up in the end", async () => {
     const start = async (behaviour: Record<string, number | string>) => {
       const service = services(behaviour);
       const store = new MemoryLedgerStore();
