@@ -167,7 +167,7 @@ author: anthropic
 model_reviews:
   min_distinct_families: 2   # 2 to 5
 scans:
-  risky_patterns: block      # or warn (the default)
+  risky_patterns: block      # eval, SQL or shell injection, text aimed at the AI reviewer: warn (the default) or block
   weak_crypto: block         # MD5, SHA-1 and hard-coded keys: always block when AI reviews are on
   quantum_crypto: warn       # RSA and elliptic-curve: warn (the default) or block
 human_signoff: false         # true: someone with write access must sign off on each revision

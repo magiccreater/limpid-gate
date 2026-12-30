@@ -15,7 +15,7 @@ export async function POST(request: Request): Promise<Response> {
   const auth = drainAuth(process.env.LIMPID_DRAIN_SECRET, request.headers.get("x-limpid-drain-secret"));
   if (!auth.ok) return Response.json({ error: auth.status === 503 ? "drain is not configured" : "unauthorized" }, { status: auth.status });
   const deps = webhookDeps();
-  const reviews = deps.reviews && deps.reviews.reviewers.length > 0 ? await runReviewJobs({ store: deps.store, github: deps.github, reviews: deps.reviews }) : null;
+  const reviews = deps.reviews ? await runReviewJobs({ store: deps.store, github: deps.github, reviews: deps.reviews }) : null;
   const result = await runReconcileJobs(deps.store, jobRunner(deps), { limit: 20 });
   console.log(JSON.stringify({ source: "drain", reviews, ...result }));
   return Response.json({ ok: true, reviews, ...result });

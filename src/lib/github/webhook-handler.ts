@@ -59,11 +59,11 @@ const PULL_ACTIONS = ["opened", "synchronize", "reopened", "edited"];
 const CHECK_ACTIONS = ["created", "completed", "rerequested"];
 
 /** Runs each job through its own installation's GitHub client. */
-export function jobRunner(deps: Pick<WebhookDeps, "github" | "trusted" | "ourAppId" | "store" | "reviews">): JobRunner {
+export function jobRunner(deps: Pick<WebhookDeps, "github" | "trusted" | "ourAppId" | "store" | "reviews">, onReviewQueued?: () => void): JobRunner {
   return {
     async run(job, ctx) {
       const gh = await deps.github(job.githubInstallationId, job.owner, job.repo, ctx.signal);
-      const decide = ledgerDecider(deps.store, job, gatePolicyFor(deps.trusted, deps.reviews));
+      const decide = ledgerDecider(deps.store, job, gatePolicyFor(deps.trusted, deps.reviews), onReviewQueued);
       const result = await reconcileGate(gh, job.prNumber, decide, deps.ourAppId, undefined, ctx);
       if (!result.converged) throw new Error(`reconcile of PR #${job.prNumber} did not converge after ${result.published} publishes`);
       if (result.closedInRepoId !== undefined) {
@@ -132,14 +132,14 @@ const MAX_PASSES = Math.ceil(WEBHOOK_BUDGET_MS / POLL_MS) + 1;
  * either done (that run started after our enqueue) or due again (it was marked
  * to rerun), and the next pass runs it here.
  */
-async function settleJobs(deps: WebhookDeps, ids: number[], deadline: number, now: () => Date) {
+async function settleJobs(deps: WebhookDeps, ids: number[], deadline: number, now: () => Date, onReviewQueued: () => void) {
   const open = new Set(ids);
   const failed = { retried: [] as number[], dead: [] as number[] };
   const covered: number[] = [];
   for (let pass = 0; pass < MAX_PASSES && open.size > 0; pass++) {
     const budgetMs = deadline - now().getTime();
     if (budgetMs <= 0) break;
-    const run = await runReconcileJobs(deps.store, jobRunner(deps), { ids: [...open], limit: open.size, now, budgetMs });
+    const run = await runReconcileJobs(deps.store, jobRunner(deps, onReviewQueued), { ids: [...open], limit: open.size, now, budgetMs });
     for (const id of [...run.done, ...run.retried, ...run.dead]) open.delete(id);
     failed.retried.push(...run.retried);
     failed.dead.push(...run.dead);
@@ -217,6 +217,8 @@ async function processWebhook(
     return Response.json({ ok: true, duplicate: true });
   }
 
+  // Without AI reviewers, only a repository whose policy file turns on a scan has work for the jobs route.
+  let startJobs = (deps.reviews?.reviewers.length ?? 0) > 0;
   let body: Record<string, unknown>;
   try {
     const affected = await bounded(affectedPrs(deps, eventName, payload, signal), "find affected PRs");
@@ -225,7 +227,7 @@ async function processWebhook(
     } else {
       const ids: number[] = [];
       for (const pr of affected.prs) ids.push(await bounded(deps.store.enqueueReconcile(pr), "enqueue reconcile"));
-      const settled = await bounded(settleJobs(deps, ids, deadline, now), "run reconcile jobs");
+      const settled = await bounded(settleJobs(deps, ids, deadline, now, () => (startJobs = true)), "run reconcile jobs");
       // A job another delivery was running (a burst on one push) counts once a run after our event is done.
       if (settled.covered.length) log({ delivery, eventName, coveredByConcurrentRun: settled.covered });
       const unfinished = [...settled.retried, ...settled.dead, ...settled.open];
@@ -251,8 +253,8 @@ async function processWebhook(
     // The work is done; the delivery stays "received", so a redelivery just reconciles again.
     log({ delivery, eventName, stage: "finish-ok", error: e instanceof Error ? e.message : String(e) });
   }
-  // Reviews run in the jobs route, in their own request; start it without waiting for it to finish.
-  if (deps.kickDrain && (deps.reviews?.reviewers.length ?? 0) > 0) {
+  // Scans and reviews run in the jobs route, in their own request; start it without waiting for it to finish.
+  if (deps.kickDrain && startJobs) {
     try {
       await bounded(deps.kickDrain(new URL(request.url).origin), "start the jobs route", hardDeadline);
     } catch (e) {
