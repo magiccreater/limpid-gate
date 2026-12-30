@@ -156,6 +156,11 @@ describe("review jobs (T-008b)", () => {
       const { evidence } = await warned.store.snapshot(warned.store.revisions[0].id);
       expect(evidence.find((e) => e.source === "limpid-quantum")?.blockingCount).toBeGreaterThan(0);
       expect(warned.model.calls).toBe(2);
+      const risky = await run(["diff --git a/src/f.ts b/src/f.ts", "new file mode 100644", "--- /dev/null", "+++ b/src/f.ts", "@@ -0,0 +1,1 @@", "+export const f = (s: string) => eval(s);", ""].join("\n"), { skipBlocked: true });
+      const scans = (await risky.store.snapshot(risky.store.revisions[0].id)).evidence.filter((e) => e.source === "limpid-scanner");
+      expect(scans.map((e) => [e.kind, e.blockingCount])).toEqual([["secret_scan", 0], ["pattern_scan", 1]]);
+      expect(risky.model.calls).toBe(2);
+      expect((await risky.reconcile()).verdict).toBe("pass");
     });
 
     it("test_ac_283: the next commit that clears the scan gets its reviews and can pass", async () => {
