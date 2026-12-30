@@ -14,6 +14,7 @@
  * running reviews hold the money, or the next UTC day if it is spent.
  */
 import { backoffMs, beforeDeadline, JobDeadlineError, MAX_ATTEMPTS, PUBLISH_MARGIN_MS } from "../gate/jobs";
+import { latestAttempts } from "../gate/evaluate";
 import { resolveAuthor } from "../gate/authorship";
 import type { GateGitHub } from "../gate/reconcile";
 import { POLICY_FILE } from "../gate/repo-policy";
@@ -23,10 +24,10 @@ import { planChunks, DEFAULT_REVIEW_LIMITS, type ReviewLimits } from "./chunk";
 import { callTokenBound, costUsd, priceOf, type PriceTable } from "./cost";
 import { buildReviewPrompt } from "./prompt";
 import { MAX_OUTPUT_TOKENS } from "./reviewer";
-import { runModelReviews } from "./run";
+import { runModelReviews, type ReviewerOutcome } from "./run";
 import { recordScanEvidence, SCANNER_SOURCE } from "./scan-evidence";
 import { QUANTUM_CRYPTO_SOURCE, WEAK_CRYPTO_SOURCE } from "../contracts";
-import type { ReviewModel, Reviewer } from "./types";
+import { candidatesOf, type ReviewModel, type Reviewer } from "./types";
 
 /** How long a runner holds a review job. */
 export const REVIEW_LEASE_MS = 120_000;
@@ -36,6 +37,9 @@ export const REVIEW_BUDGET_MS = 45_000;
 export const BUDGET_HOLD_RETRY_MS = REVIEW_LEASE_MS;
 /** How long a job waits while the repository's policy file is invalid. */
 export const INVALID_POLICY_RETRY_MS = 5 * 60_000;
+
+/** Waits before repeating a review no service answered (T-026): long enough for a per-minute limit, then an outage, then a daily limit. */
+export const UNAVAILABLE_RETRY_MS: readonly number[] = [90_000, 15 * 60_000, 2 * 3_600_000, 12 * 3_600_000];
 
 export interface ReviewConfig {
   /** Enabled by the deployed configuration. Offline fixtures may omit it. */
@@ -68,7 +72,8 @@ export interface ReviewRunResult {
   deferred: number[];
 }
 
-type ReviewOutcomeKind = "reviewed" | "skipped" | { deferUntil: Date; reason: string };
+/** `deferUntil` waits without using an attempt; `unavailable` uses one. */
+type ReviewOutcomeKind = "reviewed" | "skipped" | { deferUntil: Date; reason: string } | { unavailable: string };
 
 /**
  * Reserve each reviewer’s full input allowance and capped output per chunk.
@@ -83,12 +88,13 @@ export function estimateReviewCost(diff: string, reviewers: Reviewer[], prices: 
       return callTokenBound(prompt.system, prompt.user, MAX_OUTPUT_TOKENS);
     })
     .reduce((u, c) => ({ inputTokens: u.inputTokens + c.inputTokens, outputTokens: u.outputTokens + c.outputTokens }), { inputTokens: 0, outputTokens: 0 });
-  const estimate = reviewers.reduce((sum, r) => {
-    const ceiling = model?.inputCeiling?.(r.modelId);
+  // Every backup may be tried after the models before it, so reserve them all.
+  const estimate = reviewers.flatMap(candidatesOf).reduce((sum, id) => {
+    const ceiling = model?.inputCeiling?.(id);
     const inputTokens = ceiling === undefined ? usage.inputTokens : ceiling * plan.chunks.length;
-    const outputCeiling = model?.outputCeiling?.(r.modelId);
+    const outputCeiling = model?.outputCeiling?.(id);
     const outputTokens = outputCeiling === undefined ? usage.outputTokens : outputCeiling * plan.chunks.length;
-    return sum + costUsd({ inputTokens, outputTokens }, priceOf(prices, r.modelId));
+    return sum + costUsd({ inputTokens, outputTokens }, priceOf(prices, id));
   }, 0);
   return Number(estimate.toFixed(6));
 }
@@ -159,12 +165,19 @@ async function reviewRevision(deps: ReviewRunnerDeps, job: ReviewJob, deadline: 
     if (new Set(reviewers.map(r => r.family)).size < needed) return "reviewed";
   }
 
+  if (job.attempts > 0) {
+    // A repeat run: a reviewer that already gave its verdict on this revision isn't asked, or paid, again.
+    const latest = [...latestAttempts(snapshot.evidence).values()].filter((e) => e.kind === "model_review" && (e.status === "pass" || e.status === "fail"));
+    reviewers = reviewers.filter((r) => !latest.some((e) => e.source === r.family && e.modelId != null && candidatesOf(r).includes(e.modelId)));
+    if (reviewers.length === 0) return "reviewed";
+  }
+
   if (!reviews.model) {
     await recordReviewersWithout(store, job, reviewers, "error", "Reviewer not connected", "No model client is configured for these reviewers.", guard);
     return "reviewed";
   }
 
-  if (!isPublic && reviewers.some((r) => reviews.model?.publicOnly?.(r.modelId))) {
+  if (!isPublic && reviewers.flatMap(candidatesOf).some((id) => reviews.model?.publicOnly?.(id))) {
     // Send nothing to any reviewer: the rest could never meet the quorum the operator configured.
     await recordReviewersWithout(store, job, reviewers, "error", "Private repository not sent", "A configured reviewer's host can't be held to zero data retention, so it may only review public repositories.", guard);
     return "reviewed";
@@ -211,8 +224,9 @@ async function reviewRevision(deps: ReviewRunnerDeps, job: ReviewJob, deadline: 
 
   const charges = new Map<string, number>();
   let overage = false;
+  let outcomes: ReviewerOutcome[];
   try {
-    await runModelReviews({
+    outcomes = await runModelReviews({
       onCharge(reviewer, cost, exceeded) {
         charges.set(reviewer.modelId, cost);
         overage ||= exceeded;
@@ -235,6 +249,11 @@ async function reviewRevision(deps: ReviewRunnerDeps, job: ReviewJob, deadline: 
       sum + (charges.get(r.modelId) ?? estimateReviewCost(diff, [r], reviews.prices, limits, reviews.model)), 0);
     // If this settle never runs (the process died), the job's next run counts the reservation as spent.
     await store.settleJobSpend(job.id, reservation, Number(spent.toFixed(6)), overage);
+  }
+  const silent = outcomes.filter((r) => r.unavailable);
+  // The errors are recorded, so the gate is closed meanwhile. A failed review is final whatever the others say.
+  if (silent.length > 0 && !outcomes.some((r) => r.status === "fail")) {
+    return { unavailable: `no answer from ${silent.map((r) => r.reviewer.family).join(", ")}` };
   }
   return "reviewed";
 }
@@ -266,7 +285,10 @@ export async function runReviewJobs(deps: ReviewRunnerDeps, options: { now?: () 
     let kind: ReviewOutcomeKind = "reviewed";
     try {
       kind = await beforeDeadline(reviewRevision(deps, job, deadline, now, controller.signal, guard), deadline, `review job ${job.id}`, now);
-      if (typeof kind === "object") {
+      if (typeof kind === "object" && "unavailable" in kind) {
+        const wait = UNAVAILABLE_RETRY_MS[attempts - 1];
+        outcome = wait === undefined || attempts >= MAX_ATTEMPTS ? { dead: kind.unavailable } : { retryAt: new Date(now().getTime() + wait), error: kind.unavailable };
+      } else if (typeof kind === "object") {
         // Stopped by the budget or an invalid policy file, not a failure: wait and keep the attempt.
         attempts = job.attempts;
         outcome = { retryAt: kind.deferUntil, error: kind.reason };
@@ -287,14 +309,14 @@ export async function runReviewJobs(deps: ReviewRunnerDeps, options: { now?: () 
     const recorded = await deps.store.finishReviewJob(job, attempts, outcome);
     if (recorded === "lost") result.lost.push(job.id);
     else if (recorded === "dead") result.dead.push(job.id);
-    else if (recorded === "retry") (typeof kind === "object" ? result.deferred : result.retried).push(job.id);
+    else if (recorded === "retry") (typeof kind === "object" && "deferUntil" in kind ? result.deferred : result.retried).push(job.id);
     else (kind === "skipped" ? result.skipped : result.reviewed).push(job.id);
     log({
       job: job.id,
       revision: job.revisionId,
       pr: job.prNumber,
       head: job.headSha.slice(0, 12),
-      outcome: recorded === "retry" && typeof kind === "object" ? "deferred" : recorded === "done" ? (kind === "skipped" ? "skipped" : "reviewed") : recorded,
+      outcome: recorded === "retry" && typeof kind === "object" && "deferUntil" in kind ? "deferred" : recorded === "done" ? (kind === "skipped" ? "skipped" : "reviewed") : recorded,
       attempts,
       ms: now().getTime() - startedAt,
       ...(outcome === "done" ? {} : "dead" in outcome ? { error: outcome.dead } : { error: outcome.error, retryAt: outcome.retryAt.toISOString() }),

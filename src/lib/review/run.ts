@@ -2,7 +2,7 @@
  * Review one revision with every configured reviewer (T-008).
  *
  * Each reviewer gets one `model_review` attempt (source = its family, with its
- * model id), reviews every chunk in turn within the run's deadline, and the
+ * model id; one more per backup tried, T-026), reviews every chunk in turn within the run's deadline, and the
  * attempt is finished with the combined result. Reviewers run in parallel.
  * The outcome only moves toward closed: any chunk failing fails the review,
  * any chunk erroring (or the deadline passing before the last chunk) errors
@@ -13,7 +13,7 @@ import type { GateLedger } from "../ledger/store";
 import { planChunks, DEFAULT_REVIEW_LIMITS, type ReviewLimits } from "./chunk";
 import { costUsd, priceOf, type PriceTable } from "./cost";
 import { reviewChunk, DEFAULT_CHUNK_TIMEOUT_MS, type ChunkReview } from "./reviewer";
-import type { ReviewFinding, ReviewModel, Reviewer, TokenUsage } from "./types";
+import { candidatesOf, type ReviewFinding, type ReviewModel, type Reviewer, type TokenUsage } from "./types";
 
 export const MAX_STORED_FINDINGS = 100;
 
@@ -65,9 +65,38 @@ export interface ReviewerOutcome extends CombinedReview {
   reviewer: Reviewer;
   evidenceId: number;
   attemptNum: number;
+  /** No model of this reviewer gave an answer, so the review is worth repeating later. */
+  unavailable: boolean;
 }
 
+/**
+ * One reviewer's result. Its models are tried in order, and the next one starts only if the one before was
+ * unavailable: any reply, even an invalid one, ends the review. Each try is its own attempt in the family's
+ * stream, so the ledger shows which model was unavailable and which one reviewed, and only the last one counts.
+ */
 async function reviewOne(o: ReviewRunOptions, reviewer: Reviewer, budget: { breached: boolean }): Promise<ReviewerOutcome> {
+  const now = o.now ?? (() => new Date());
+  const candidates = candidatesOf(reviewer);
+  let spent = 0;
+  for (const [i, modelId] of candidates.entries()) {
+    const outcome = await tryModel(o, { modelId, family: reviewer.family }, budget);
+    spent = Number((spent + outcome.costUsd).toFixed(6));
+    const last = i === candidates.length - 1 || !outcome.unavailable || budget.breached || now().getTime() >= o.deadline;
+    if (last) o.onCharge?.(reviewer, spent, budget.breached);
+    (o.guard ?? (() => {}))();
+    await o.ledger.finishAttempt(outcome.evidenceId, {
+      status: outcome.status,
+      blockingCount: outcome.status === "error" ? Math.max(outcome.blockingCount, 1) : outcome.blockingCount,
+      findings: [...outcome.findings, ...outcome.errors.map((error) => ({ severity: "high", file: null, line: null, title: outcome.unavailable ? "Reviewer unavailable" : "Review error", detail: error, blocking: true }))],
+      costUsd: outcome.costUsd,
+    });
+    if (last) return outcome;
+  }
+  throw new Error("a reviewer has at least one model");
+}
+
+/** Start one model's attempt and review every chunk with it. The caller finishes the attempt. */
+async function tryModel(o: ReviewRunOptions, reviewer: Reviewer, budget: { breached: boolean }): Promise<ReviewerOutcome> {
   const now = o.now ?? (() => new Date());
   const guard = o.guard ?? (() => {});
   const price = priceOf(o.prices, reviewer.modelId);
@@ -76,6 +105,7 @@ async function reviewOne(o: ReviewRunOptions, reviewer: Reviewer, budget: { brea
 
   const plan = planChunks(o.diff, o.limits ?? DEFAULT_REVIEW_LIMITS);
   let combined: CombinedReview;
+  let unavailable = false;
   if (plan.kind === "too_large") {
     const finding: ReviewFinding = { severity: "high", file: null, line: null, title: "Too large to review", detail: plan.reason, blocking: true };
     combined = { status: "fail", blockingCount: 1, findings: [finding], usage: { inputTokens: 0, outputTokens: 0 }, costUsd: 0, errors: [] };
@@ -97,22 +127,14 @@ async function reviewOne(o: ReviewRunOptions, reviewer: Reviewer, budget: { brea
         signal: o.signal,
       });
       results.push(result);
+      unavailable = result.unavailable === true;
       if (result.overage) budget.breached = true;
       if (result.status === "error") break; // the review can't pass now; stop spending
     }
     combined = combineChunkReviews(results, price);
   }
 
-  o.onCharge?.(reviewer, combined.costUsd, budget.breached);
-  const findings: unknown[] = [...combined.findings, ...combined.errors.map((error) => ({ severity: "high", file: null, line: null, title: "Review error", detail: error, blocking: true }))];
-  guard();
-  await o.ledger.finishAttempt(evidenceId, {
-    status: combined.status,
-    blockingCount: combined.status === "error" ? Math.max(combined.blockingCount, 1) : combined.blockingCount,
-    findings,
-    costUsd: combined.costUsd,
-  });
-  return { ...combined, reviewer, evidenceId, attemptNum };
+  return { ...combined, reviewer, evidenceId, attemptNum, unavailable };
 }
 
 /** Review the revision with every reviewer in parallel; each records its own attempt. */

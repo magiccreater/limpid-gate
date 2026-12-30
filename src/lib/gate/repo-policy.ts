@@ -21,7 +21,7 @@ const MAX_CHECKS = 20;
 
 const FAMILIES = {
   anthropic: true, "amazon-nova": true, openai: true, mistral: true, deepseek: true,
-  qwen: true, moonshot: true, "meta-llama": true, google: true, xai: true, zai: true,
+  qwen: true, moonshot: true, "meta-llama": true, google: true, xai: true, zai: true, nvidia: true,
 } satisfies Record<ModelFamily, true>;
 
 export interface RepoPolicy {

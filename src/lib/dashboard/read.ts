@@ -17,6 +17,7 @@ import {
 function configuredRequiredFamilies(env: Record<string, string | undefined> = process.env): number {
   const families = new Set(
     parseReviewerIds(env.LIMPID_REVIEWER_MODELS)
+      .map((entry) => entry.split("|")[0].trim())
       .filter((id) => REVIEWER_ALLOW_LIST.includes(id))
       .map(modelFamilyOf)
       .filter((f): f is NonNullable<typeof f> => f !== null && f !== "openai"),

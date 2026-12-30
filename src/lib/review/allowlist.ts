@@ -8,8 +8,10 @@
  * ap-southeast-2 (catalog checked 2026-12-14). T-008c confirms access in the
  * project account before any is configured.
  */
+import type { ModelFamily } from "../contracts";
 import { modelFamilyOf } from "../models/registry";
 import { priceOf, type PriceTable } from "./cost";
+import { HOSTED_MODELS } from "./hosted";
 import type { Reviewer } from "./types";
 
 export const REVIEWER_ALLOW_LIST: readonly string[] = [
@@ -28,29 +30,38 @@ export const REVIEWER_ALLOW_LIST: readonly string[] = [
   "openai.gpt-oss-120b-1:0",
   "google.gemma-3-27b-it",
   "mistral.devstral-2-123b",
-  // Free models through OpenRouter (T-026), for when Bedrock refuses the account.
-  "openrouter/z-ai/glm-5.3:free",
-  "openrouter/prime-intellect/intellect-4:free",
+  // Free hosted models (T-026), for when Bedrock refuses the account.
+  ...HOSTED_MODELS,
 ];
 
 /**
- * Resolve configured reviewer ids (e.g. LIMPID_REVIEWER_MODELS, comma separated) to reviewers.
- * Throws on an unlisted id, an unknown family, a repeated family, or a missing price.
+ * Resolve the configured reviewers (LIMPID_REVIEWER_MODELS) to reviewers. Commas separate reviewers; `|` separates
+ * a reviewer from its backups (T-026): `a|b,c` is two reviewers, the first with one backup.
+ * Throws on an unlisted id, an unknown family, a missing price, a family used by two reviewers, or a backup from
+ * another family: a backup stands in for its reviewer, so it may not change which families reviewed.
  */
-export function resolveReviewers(ids: readonly string[], prices: PriceTable, allowList: readonly string[] = REVIEWER_ALLOW_LIST): Reviewer[] {
-  const reviewers: Reviewer[] = [];
-  for (const id of ids.map((s) => s.trim()).filter(Boolean)) {
+export function resolveReviewers(entries: readonly string[], prices: PriceTable, allowList: readonly string[] = REVIEWER_ALLOW_LIST): Reviewer[] {
+  const familyOf = (id: string): ModelFamily => {
     if (!allowList.includes(id)) throw new Error(`reviewer model ${id} is not on the server-side allow-list`);
     const family = modelFamilyOf(id);
     if (!family) throw new Error(`reviewer model ${id} has no known model family`);
-    const clash = reviewers.find((r) => r.family === family);
-    if (clash) throw new Error(`reviewer models ${clash.modelId} and ${id} are both ${family}; each reviewer must be a different family`);
     priceOf(prices, id);
-    reviewers.push({ modelId: id, family });
+    return family;
+  };
+  const reviewers: Reviewer[] = [];
+  for (const entry of entries.map((s) => s.trim()).filter(Boolean)) {
+    const [modelId, ...backups] = entry.split("|").map((s) => s.trim());
+    const family = familyOf(modelId);
+    const clash = reviewers.find((r) => r.family === family);
+    if (clash) throw new Error(`reviewer models ${clash.modelId} and ${modelId} are both ${family}; each reviewer must be a different family`);
+    for (const id of backups) if (familyOf(id) !== family) throw new Error(`backup model ${id} is not ${family}; a backup must be the same family as ${modelId}`);
+    if (new Set([modelId, ...backups]).size !== backups.length + 1) throw new Error(`reviewer model ${modelId} lists the same model twice`);
+    reviewers.push({ modelId, family, ...(backups.length ? { backups } : {}) });
   }
   return reviewers;
 }
 
+/** One entry per reviewer, each still carrying its backups. */
 export function parseReviewerIds(value: string | undefined): string[] {
   return (value ?? "")
     .split(",")

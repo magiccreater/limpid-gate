@@ -4,11 +4,11 @@
  * A timeout, a transport error or invalid output is `error`: the gate counts
  * it as a failure, never a pass (adversarial test 8).
  */
-import { splitDiffByFile, type DiffChunk } from "./chunk";
+import { numberDiffLines, splitDiffByFile, type DiffChunk } from "./chunk";
 import { callTokenBound } from "./cost";
 import { parseVerdict } from "./parse";
 import { buildReviewPrompt } from "./prompt";
-import type { ReviewFinding, ReviewModel, Reviewer, TokenUsage } from "./types";
+import { ReviewerUnavailable, type ReviewFinding, type ReviewModel, type Reviewer, type TokenUsage } from "./types";
 
 export const DEFAULT_CHUNK_TIMEOUT_MS = 25_000;
 export const MAX_OUTPUT_TOKENS = 2_000;
@@ -23,6 +23,8 @@ export interface ChunkReview {
   /** True when `usage` is the call's bound: it was sent but no usage came back (it failed or timed out). */
   usageEstimated?: boolean;
   overage?: boolean;
+  /** The service gave no answer (T-026), so a backup may review instead. Never set for a reply. */
+  unavailable?: boolean;
 }
 
 const NO_USAGE: TokenUsage = { inputTokens: 0, outputTokens: 0 };
@@ -35,19 +37,9 @@ function grounded(chunk: DiffChunk, findings: ReviewFinding[]) {
     const added = new Set<number>();
     const removed = new Set<number>();
     files.set(file.path, { added, removed });
-    let oldLine = 0;
-    let newLine = 0;
-    for (const line of file.text.split("\n")) {
-      const header = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
-      if (header) {
-        oldLine = Number(header[1]);
-        newLine = Number(header[2]);
-      } else if (newLine && line.startsWith("+")) added.add(newLine++);
-      else if (oldLine && line.startsWith("-")) removed.add(oldLine++);
-      else if (line.startsWith(" ") && (oldLine || newLine)) {
-        oldLine++;
-        newLine++;
-      }
+    for (const { at } of numberDiffLines(file.text)) {
+      if (at?.side === "added") added.add(at.line);
+      else if (at?.side === "removed") removed.add(at.line);
     }
   }
   return findings.every(f => {
@@ -74,7 +66,7 @@ export async function reviewChunk(
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   const stopped = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => controller.abort(new Error(`review call timed out after ${timeoutMs} ms`)), timeoutMs);
+    timer = setTimeout(() => controller.abort(new ReviewerUnavailable(`review call timed out after ${timeoutMs} ms`)), timeoutMs);
     controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true });
     if (controller.signal.aborted) reject(controller.signal.reason);
   });
@@ -105,7 +97,7 @@ export async function reviewChunk(
     return { status: parsed.verdict.verdict, summary: parsed.verdict.summary, findings: parsed.verdict.findings, usage: response.usage };
   } catch (e) {
     // Sent, so possibly billed, but no usage came back: meter the call's bound.
-    return { status: "error", summary: "", findings: [], usage: bound, usageEstimated: true, error: reasonText(e) };
+    return { status: "error", summary: "", findings: [], usage: bound, usageEstimated: true, error: reasonText(e), ...(e instanceof ReviewerUnavailable ? { unavailable: true } : {}) };
   } finally {
     clearTimeout(timer);
     options.signal?.removeEventListener("abort", onAbort);
