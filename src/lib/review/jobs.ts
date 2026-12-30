@@ -168,7 +168,9 @@ async function reviewRevision(deps: ReviewRunnerDeps, job: ReviewJob, deadline: 
   if (job.attempts > 0) {
     // A repeat run: a reviewer that already gave its verdict on this revision isn't asked, or paid, again.
     const latest = [...latestAttempts(snapshot.evidence).values()].filter((e) => e.kind === "model_review" && (e.status === "pass" || e.status === "fail"));
-    reviewers = reviewers.filter((r) => !latest.some((e) => e.source === r.family && e.modelId != null && candidatesOf(r).includes(e.modelId)));
+    const verdictOf = (r: Reviewer) => latest.find((e) => e.source === r.family && e.modelId != null && candidatesOf(r).includes(e.modelId))?.status;
+    if (reviewers.some((r) => verdictOf(r) === "fail")) return "reviewed"; // nothing the others say can change it
+    reviewers = reviewers.filter((r) => !verdictOf(r));
     if (reviewers.length === 0) return "reviewed";
   }
 

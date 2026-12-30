@@ -132,6 +132,11 @@ async function tryModel(o: ReviewRunOptions, reviewer: Reviewer, budget: { breac
       if (result.status === "error") break; // the review can't pass now; stop spending
     }
     combined = combineChunkReviews(results, price);
+    if (unavailable && results.some((r) => r.status === "fail")) {
+      // It did answer, with a "fail" on an earlier part. That is its verdict, so no backup or repeat run may replace it.
+      unavailable = false;
+      combined.status = "fail";
+    }
   }
 
   return { ...combined, reviewer, evidenceId, attemptNum, unavailable };

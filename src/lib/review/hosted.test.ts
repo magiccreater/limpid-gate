@@ -119,7 +119,7 @@ describe("hosted reviewers (T-026)", () => {
       const pending = review(vi.fn<typeof fetch>(() => new Promise(() => {})));
       let done = false;
       void pending.then(() => { done = true; });
-      await vi.advanceTimersByTimeAsync(19_999);
+      await vi.advanceTimersByTimeAsync(15_999);
       expect(done).toBe(false);
       await vi.advanceTimersByTimeAsync(1);
       expect(await pending).toMatchObject({ status: "error", unavailable: true, usage: { outputTokens: 4_000 }, usageEstimated: true });
@@ -226,7 +226,42 @@ describe("backup models (T-026)", () => {
     expect((await gateAfter({ [ultra]: 429, [backup]: 429 })).decision).toBe("fail");
   });
 
-  it("test_ac_272: with no answer the job runs again later, asks only the silent reviewer, and gives up in the end", async () => {
+  it("test_ac_271: a fail on one part of a diff is final even if the model then runs out", async () => {
+    const parts = DIFF + DIFF.replaceAll("a.ts", "b.ts");
+    const asked: string[] = [];
+    const send = vi.fn<typeof fetch>(async (_url, init) => {
+      const { model, messages } = JSON.parse(String(init?.body));
+      asked.push(model);
+      const first = messages[1].content.includes("+++ b/a.ts");
+      if (model === ultra && !first) return new Response("{}", { status: 429 });
+      return new Response(JSON.stringify(answer({ model, choices: [{ finish_reason: "stop", message: { content: model === ultra ? FAIL : PASS } }] })));
+    });
+    const store = new MemoryLedgerStore();
+    const { revisionId } = await store.syncRevision(revisionKey);
+    await store.enqueueReview(revisionId);
+    const reviews: ReviewConfig = { reviewers, model: { ...hostedReviewModel(KEYS, send), publicOnly: () => false }, prices: PRICES, dailyCapUsd: 1, limits: { maxFiles: 50, maxChangedLines: 2_000, chunkChars: DIFF.length } };
+    const run = await runReviewJobs({ store, github: async () => ({ compareDiff: async () => parts }), reviews, log: () => {} });
+    expect(run.reviewed).toHaveLength(1);
+    expect(asked).not.toContain(backup);
+    const { evidence } = await store.snapshot(revisionId);
+    expect(evidence.filter((e) => e.source === "nvidia").map((e) => [e.modelId, e.status, e.blockingCount])).toEqual([[ULTRA, "fail", 1]]);
+  });
+
+  it("test_ac_272: a repeat run ends at once when a reviewer already failed the revision", async () => {
+    const service = services({});
+    const store = new MemoryLedgerStore();
+    const { revisionId } = await store.syncRevision(revisionKey);
+    await store.enqueueReview(revisionId);
+    const { evidenceId } = await store.startAttempt(revisionId, "model_review", "qwen", QWEN);
+    await store.finishAttempt(evidenceId, { status: "fail", blockingCount: 1, findings: [] });
+    store.reviewJobs[0].attempts = 1; // the run that recorded it died before finishing the job
+    const reviews: ReviewConfig = { reviewers, model: { ...hostedReviewModel(KEYS, service.send), publicOnly: () => false }, prices: PRICES, dailyCapUsd: 1 };
+    const run = await runReviewJobs({ store, github: async () => ({ compareDiff: async () => DIFF }), reviews, log: () => {} });
+    expect(run.reviewed).toHaveLength(1);
+    expect(service.asked).toEqual([]);
+  });
+
+  it("test_ac_272: with with no answer the job runs again later, asks only the silent reviewer, and gives up in the end", async () => {
     const start = async (behaviour: Record<string, number | string>) => {
       const service = services(behaviour);
       const store = new MemoryLedgerStore();

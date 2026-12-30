@@ -80,11 +80,11 @@ const NEMOTRON_SUPER = "nvidia/nemotron-3.5-super-vl";
 
 const ROUTES: Readonly<Record<string, Route>> = {
   [`openrouter/${NEMOTRON_ULTRA}:free`]: {
-    service: "OpenRouter", model: `${NEMOTRON_ULTRA}:free`, inputCeiling: 1024 * 1024, outputCeiling: 4_000, timeoutMs: 20_000,
+    service: "OpenRouter", model: `${NEMOTRON_ULTRA}:free`, inputCeiling: 1024 * 1024, outputCeiling: 4_000, timeoutMs: 16_000,
     answersAs: [NEMOTRON_ULTRA, `${NEMOTRON_ULTRA}:free`], extra: freeFromNvidia,
   },
   [`openrouter/${NEMOTRON_SUPER}:free`]: {
-    service: "OpenRouter", model: `${NEMOTRON_SUPER}:free`, inputCeiling: 1024 * 1024, outputCeiling: 4_000, timeoutMs: 20_000,
+    service: "OpenRouter", model: `${NEMOTRON_SUPER}:free`, inputCeiling: 1024 * 1024, outputCeiling: 4_000, timeoutMs: 16_000,
     answersAs: [NEMOTRON_SUPER, `${NEMOTRON_SUPER}:free`], extra: freeFromNvidia,
   },
   // Groq's free plan allows this model 1,000 output tokens a minute and refuses a request that could pass it.

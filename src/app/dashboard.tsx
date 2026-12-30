@@ -110,7 +110,7 @@ function Gate({ pull, requiredFamilies }: { pull: Pull; requiredFamilies?: numbe
   );
 }
 
-const makers = [["Nova Pro", "Amazon"], ["Qwen3 Coder", "Qwen"], ["GLM", "Z.ai"], ["Intellect", "Prime Intellect"]];
+const makers = [["Nova Pro", "Amazon"], ["Qwen", "Qwen"], ["Nemotron", "NVIDIA"]];
 
 function Reviews({ checks }: { checks: Check[] }) {
   const votes = checks.filter((c) => !c.stale && c.kind === "model_review");
