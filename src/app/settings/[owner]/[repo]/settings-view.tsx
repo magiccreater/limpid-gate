@@ -68,6 +68,8 @@ export function changeNote(service: KeyService, action: Busy["action"], hadKey: 
 interface ServiceCardProps {
   entry: KeysView["services"][number];
   canSave: boolean;
+  /** The key isn't used: the operator's keys review this repository. */
+  unused?: boolean;
   busy: Busy | null;
   note: ServiceNote | null;
   confirming: boolean;
@@ -77,7 +79,7 @@ interface ServiceCardProps {
   onRetry: () => void;
 }
 
-function ServiceCard({ entry, canSave, busy, note, confirming, onSave, onAskDelete, onDelete, onRetry }: ServiceCardProps) {
+function ServiceCard({ entry, canSave, unused = false, busy, note, confirming, onSave, onAskDelete, onDelete, onRetry }: ServiceCardProps) {
   const { service, savedAt } = entry;
   const id = `key-${service.toLowerCase()}`;
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -162,7 +164,7 @@ function ServiceCard({ entry, canSave, busy, note, confirming, onSave, onAskDele
       {savedAt && confirming && (
         <div className={styles.confirm} role="group" aria-labelledby={`${id}-confirm`}>
           <p id={`${id}-confirm`}>
-            Delete the saved {service} key? Changes that still need a review stay blocked until you add a new one.
+            Delete the saved {service} key?{unused ? "" : " Changes that still need a review stay blocked until you add a new one."}
           </p>
           <div className={styles.actions}>
             <button
@@ -319,15 +321,51 @@ export function SettingsBody({
   }
 
   const { view } = screen;
+  const card = (entry: KeysView["services"][number], canSave: boolean, unused = false) => (
+    <ServiceCard
+      key={entry.service}
+      entry={entry}
+      canSave={canSave}
+      unused={unused}
+      busy={busy}
+      note={note?.service === entry.service ? note : null}
+      confirming={confirming === entry.service}
+      onSave={onSave}
+      onAskDelete={onAskDelete}
+      onDelete={onDelete}
+      onRetry={onRetry}
+    />
+  );
   if (view.mode === "operator") {
+    // Keep the card of a key that was just deleted, or its result would vanish with it.
+    const stored = view.services.filter((s) => s.savedAt !== null || note?.service === s.service);
     return (
-      <section className={styles.card}>
-        <h2>No keys needed</h2>
-        <p>
-          Reviews of this repository use the AI accounts of whoever runs this Limpid Gate server, so you can&apos;t save your own keys
-          here.
-        </p>
-      </section>
+      <>
+        <section className={styles.card}>
+          <h2>No keys needed</h2>
+          <p>
+            Reviews of this repository use the AI accounts of whoever runs this Limpid Gate server, so you can&apos;t save your own
+            keys here.
+          </p>
+          {stored.some((s) => s.savedAt !== null) && <p>Keys saved earlier are still stored, but not used. You can delete them.</p>}
+        </section>
+        {stored.map((entry) => card(entry, false, true))}
+      </>
+    );
+  }
+  if (view.blocked === "bedrock") {
+    const stored = view.services.filter((s) => s.savedAt !== null || note?.service === s.service);
+    return (
+      <>
+        <section className={styles.card}>
+          <h2>This repository can&apos;t be reviewed here</h2>
+          <p>
+            This server uses an AI reviewer on Amazon Bedrock, which only its operator&apos;s own repositories may use. No key can
+            change that, so the gate stays closed.
+          </p>
+        </section>
+        {stored.map((entry) => card(entry, false, true))}
+      </>
     );
   }
   if (view.services.length === 0) {
@@ -354,20 +392,7 @@ export function SettingsBody({
           that, a review that was already waiting can take an hour or more to start.
         </p>
       )}
-      {view.services.map((entry) => (
-        <ServiceCard
-          key={entry.service}
-          entry={entry}
-          canSave={view.canSave}
-          busy={busy}
-          note={note?.service === entry.service ? note : null}
-          confirming={confirming === entry.service}
-          onSave={onSave}
-          onAskDelete={onAskDelete}
-          onDelete={onDelete}
-          onRetry={onRetry}
-        />
-      ))}
+      {view.services.map((entry) => card(entry, view.canSave))}
       <section className={styles.card} aria-labelledby="keys-facts">
         <h2 id="keys-facts">Before you add a key</h2>
         <ul className={`${styles.reasonList} ${styles.bullets}`}>
@@ -459,7 +484,7 @@ export function SettingsScreen({ owner, repo }: { owner: string; repo: string })
         setScreen(result);
         return;
       case "operator":
-        setScreen({ kind: "ok", view: { mode: "operator", canSave: false, services: [] } });
+        void refresh(); // the operator took this repository over since the page loaded
         return;
       case "ok":
         setScreen(result);

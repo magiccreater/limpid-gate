@@ -10,6 +10,8 @@ export interface KeysView {
   /** operator: the operator's own keys review this repository, so it can't save any. */
   mode: "own" | "operator";
   canSave: boolean;
+  /** bedrock: a configured reviewer runs on Bedrock, so no key makes this repository reviewable. */
+  blocked: "bedrock" | null;
   services: { service: KeyService; savedAt: string | null }[];
 }
 
@@ -37,14 +39,14 @@ export function keysUrl(owner: string, repo: string): string {
 /** Copies only the known fields, so an unexpected one never reaches the page. */
 function readView(value: unknown): KeysView | null {
   const v = value as Partial<KeysView> | null;
-  if (!v || (v.mode !== "own" && v.mode !== "operator") || typeof v.canSave !== "boolean" || !Array.isArray(v.services)) return null;
+  if (!v || (v.mode !== "own" && v.mode !== "operator") || typeof v.canSave !== "boolean" || (v.blocked !== null && v.blocked !== "bedrock") || !Array.isArray(v.services)) return null;
   const services: KeysView["services"] = [];
   for (const s of v.services as unknown[]) {
     const { service, savedAt } = (s ?? {}) as Record<string, unknown>;
     if ((service !== "OpenRouter" && service !== "Groq") || (savedAt !== null && typeof savedAt !== "string")) return null;
     services.push({ service, savedAt });
   }
-  return { mode: v.mode, canSave: v.canSave, services };
+  return { mode: v.mode, canSave: v.canSave, blocked: v.blocked, services };
 }
 
 async function request(owner: string, repo: string, init: RequestInit, fetcher: typeof fetch): Promise<KeysChangeResult> {
