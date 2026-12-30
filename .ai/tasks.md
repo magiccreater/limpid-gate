@@ -8,6 +8,7 @@ Owners follow the table in `AGENTS.md`. Exit checks come from the plan's schedul
 
 - [ ] T-013 · Sign-in, install flow and `.limpid.yml` policy loading · Claude (backend), Gemini (screens) · since 2026-12-27 · Merged: policy loading (#32), follow-ups (#33), sign-off backend (#35). Screens (#37), GitHub sign-in (#38). Follow-ups #39–#41, #43, #44 and #47. Deployed to preview; sign-in works there. Left: a full sign-off on preview, which needs two passing live reviews. Exit: a friend installs it on their repo without help; record the install time for the article.
 - [ ] T-023 · Verify preview security, scheduled drain, failed delivery recovery and release evidence · Claude · Code merged in #31, #42 and #45 (hourly, because Amplify Basic pauses a backend after 100 BCU-hours a month) and deployed to preview. Left: set `LIMPID_DRAIN_SECRET` and `LIMPID_APP_URL`, and check it live. Wait until live reviews work: turning it on re-checks demos #5–#7.
+- [ ] T-029 · Bring your own AI keys · Claude · since 2026-12-31 · `.ai/specs/T-029/spec.md` · The operator's AI is only for listed installations; every other repository saves its own OpenRouter and Groq keys at `/settings/{owner}/{repo}`. Server and screen are built in parallel on two branches. Left: join them, review, merge, set both new variables on preview, then one live check with a second installation.
 
 
 ## Blocked
