@@ -111,6 +111,7 @@ It saves the App's credentials to `.secrets/github-app.json` (mode 600, git-igno
 | `GITHUB_APP_ID` | The App's numeric id (`id` in `.secrets/github-app.json`) |
 | `GITHUB_APP_PRIVATE_KEY` | The App's private key (`pem`; `\n` escapes are accepted) |
 | `GITHUB_WEBHOOK_SECRET` | Secret GitHub signs webhooks with (`webhook_secret`). Empty means every webhook is rejected. |
+| `LIMPID_SKIP_BLOCKED_REVIEWS` | `true` skips the model reviews when the secret scan or the weak-crypto scan already blocks the change, which saves their cost. The reviews run once a new commit clears the scan. Default `false`: they run anyway, so the author sees every finding at once |
 | `LIMPID_TRUSTED_CHECKS` | Comma-separated `appId:checkName` pairs whose results count as evidence, e.g. `15368:verify` for a GitHub Actions job named `verify` |
 | `LIMPID_REVIEWER_MODELS` | Comma-separated reviewer model ids from `src/lib/review/allowlist.ts`, one per model family. `a\|b` makes `b` the backup of `a` (below) |
 | `LIMPID_MODEL_PRICES` | JSON with each reviewer's `inputPerMillion` and `outputPerMillion` in USD. A model without a price is refused |

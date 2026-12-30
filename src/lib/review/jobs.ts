@@ -17,6 +17,7 @@ import { backoffMs, beforeDeadline, JobDeadlineError, MAX_ATTEMPTS, PUBLISH_MARG
 import { latestAttempts } from "../gate/evaluate";
 import { resolveAuthor } from "../gate/authorship";
 import type { GateGitHub } from "../gate/reconcile";
+import { policyFromConfig } from "../gate/policy";
 import { POLICY_FILE } from "../gate/repo-policy";
 import { modelFamilyOf } from "../models/registry";
 import type { LedgerStore, ReviewJob } from "../ledger/store";
@@ -44,6 +45,8 @@ export const UNAVAILABLE_RETRY_MS: readonly number[] = [90_000, 15 * 60_000, 2 *
 export interface ReviewConfig {
   /** Enabled by the deployed configuration. Offline fixtures may omit it. */
   requireTrustedAuthor?: true;
+  /** Ask no model about a revision a scan already blocks (T-028). Absent: review it anyway. */
+  skipBlocked?: true;
   reviewers: Reviewer[];
   /** The model client (T-008c, T-026). Absent: reviews record an error, so the gate stays closed. */
   model?: ReviewModel;
@@ -141,8 +144,14 @@ async function reviewRevision(deps: ReviewRunnerDeps, job: ReviewJob, deadline: 
     return "reviewed";
   }
 
-  await recordScanEvidence(store, job.revisionId, diff, guard);
+  const scan = await recordScanEvidence(store, job.revisionId, diff, guard);
   if (reviews.reviewers.length === 0) return "reviewed";
+  if (reviews.skipBlocked) {
+    // Only the server's own rules: a repository's file can't lower them, and changing them starts a new revision.
+    // The scan gives the same answer every time, so this revision can never pass, whatever a model says.
+    const server = policyFromConfig([], reviews.reviewers.length);
+    if ((server.secretScan === "block" && scan.secret.blockingCount > 0) || (server.weakCrypto === "block" && scan.weakCrypto.blockingCount > 0)) return "reviewed";
+  }
 
   let reviewers = reviews.reviewers;
   let isPublic = false; // until GitHub says so

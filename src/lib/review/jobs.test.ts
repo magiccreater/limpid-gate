@@ -139,6 +139,65 @@ describe("review jobs (T-008b)", () => {
     expect((await reconcile()).verdict).toBe("fail");
   });
 
+  describe("T-028: skipping reviews a scan already blocks", () => {
+    const run = async (diff: string, reviews: Partial<ReviewConfig>) => {
+      const model = passingModel();
+      const t = setup({ model, ...reviews });
+      t.gh.diff = diff;
+      await t.reconcile();
+      const result = await t.review();
+      const { evidence } = await t.store.snapshot(t.store.revisions[0].id);
+      return { ...t, model, result, reviewed: evidence.filter((e) => e.kind === "model_review").length };
+    };
+
+    it.each([["a secret", "demo-v2.diff"], ["weak crypto", "demo-weak-crypto.diff"]])("test_ac_280: with %s found, no model is asked and the gate still fails", async (_, name) => {
+      const r = await run(fixture(name), { skipBlocked: true });
+      expect([r.model.calls, r.reviewed]).toEqual([0, 0]);
+      expect(r.result.reviewed).toHaveLength(1);
+      expect((await r.reconcile()).verdict).toBe("fail");
+    });
+
+    it("test_ac_281: without the setting a blocked change is still reviewed", async () => {
+      const r = await run(V2, {});
+      expect([r.model.calls, r.reviewed]).toEqual([2, 2]);
+    });
+
+    it("test_ac_282: a change the scans don't block is reviewed as before, warnings included", async () => {
+      const clean = await run(V3, { skipBlocked: true });
+      expect(clean.model.calls).toBe(2);
+      expect((await clean.reconcile()).verdict).toBe("pass");
+      const rsa = ["diff --git a/src/k.ts b/src/k.ts", "new file mode 100644", "--- /dev/null", "+++ b/src/k.ts", "@@ -0,0 +1,2 @@", '+import { generateKeyPairSync } from "node:crypto";', '+export const pair = () => generateKeyPairSync("rsa", { modulusLength: 3072 });', ""].join("\n");
+      const warned = await run(rsa, { skipBlocked: true });
+      const { evidence } = await warned.store.snapshot(warned.store.revisions[0].id);
+      expect(evidence.find((e) => e.source === "limpid-quantum")?.blockingCount).toBeGreaterThan(0);
+      expect(warned.model.calls).toBe(2);
+      const risky = await run(["diff --git a/src/f.ts b/src/f.ts", "new file mode 100644", "--- /dev/null", "+++ b/src/f.ts", "@@ -0,0 +1,1 @@", "+export const f = (s: string) => eval(s);", ""].join("\n"), { skipBlocked: true });
+      const scans = (await risky.store.snapshot(risky.store.revisions[0].id)).evidence.filter((e) => e.source === "limpid-scanner");
+      expect(scans.map((e) => [e.kind, e.blockingCount])).toEqual([["secret_scan", 0], ["pattern_scan", 1]]);
+      expect(risky.model.calls).toBe(2);
+      expect((await risky.reconcile()).verdict).toBe("pass");
+    });
+
+    it("test_ac_283: the next commit that clears the scan gets its reviews and can pass", async () => {
+      const r = await run(V2, { skipBlocked: true });
+      const fixed = "c".repeat(40);
+      r.gh.pull.headSha = fixed;
+      r.gh.diff = V3;
+      r.gh.runs.push({ id: 2, name: "verify", headSha: fixed, status: "completed", conclusion: "success", producerAppId: CI, startedAt: new Date().toISOString() });
+      await r.reconcile();
+      await r.review();
+      expect(r.model.calls).toBe(2);
+      expect((await r.reconcile()).verdict).toBe("pass");
+    });
+
+    it("test_ac_284: the setting is off unless it is exactly true, and a typo is refused", () => {
+      expect(reviewConfig({}).skipBlocked).toBeUndefined();
+      expect(reviewConfig({ LIMPID_SKIP_BLOCKED_REVIEWS: "false" }).skipBlocked).toBeUndefined();
+      expect(reviewConfig({ LIMPID_SKIP_BLOCKED_REVIEWS: "true" }).skipBlocked).toBe(true);
+      expect(() => reviewConfig({ LIMPID_SKIP_BLOCKED_REVIEWS: "yes" })).toThrow(/true or false/);
+    });
+  });
+
   it("test_ac_104: a diff GitHub can't provide fails the scan and every review: the gate fails, it never passes unreviewed", async () => {
     const { store, gh, reconcile, review, config } = setup();
     gh.diff = null;

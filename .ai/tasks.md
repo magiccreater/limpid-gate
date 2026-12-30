@@ -18,6 +18,7 @@ Owners follow the table in `AGENTS.md`. Exit checks come from the plan's schedul
 
 - [ ] T-026 · Free hosted reviewers with backups when Bedrock refuses the account · Claude · `.ai/specs/T-026/spec.md` · #48 merged; #51 replaces its routes with Nemotron (OpenRouter) and Qwen (Groq). Left: test Nemotron with numbered lines and its backup after OpenRouter's limit resets, review, merge, set both keys on preview, then one live check.
 
+- [ ] T-028 · Skip model reviews of a change a scan already blocks · Claude · `.ai/specs/T-028/spec.md` · Off by default. Left: Gemini review, merge.
 - [ ] T-014 · Video and article · `docs/notes/` · Gemini drafts, Claude fact-checks, Chintan records and publishes · Fill every TODO with measured numbers. Measured so far (T-004, two smoke runs): the gate was first observed pending 3.9 s and 4.8 s after GitHub acknowledged the update; ledger and sign-off invalidation not yet measured.
 
 ## Done
