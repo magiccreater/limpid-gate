@@ -5,7 +5,7 @@
 #   scripts/db-tests.sh [flags for `aws amplifygen3 local run`, such as --port 3901]
 #
 # Needs Docker, Node and AWS CLI 2.43.5 or later, and no AWS account: it hides any credentials from the CLI.
-# It stops this checkout's stack at the end and keeps its data.
+# It refuses to run if this checkout's stack is already up. At the end it stops the stack it started and keeps its data.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -13,19 +13,49 @@ unset AWS_PROFILE AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
 export AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_EC2_METADATA_DISABLED=true
 export AWS_AMPLIFY_TELEMETRY=0
 
+# Stopping it at the end would take it away from whoever is using it. Before a first run there is no status to read.
+state=$(aws amplifygen3 local status --output text --query data.local 2>/dev/null || true)
+case "$state" in
+  running | restarting | paused)
+    echo "This checkout's local stack is already $state. Stop it first (aws amplifygen3 local stop), or test against it: see .ai/testing.md." >&2
+    exit 1
+    ;;
+esac
+
 out=$(mktemp -d)
 log="$out/stack.log"
+secret=.secrets/client_secrets.env
+stack="" made_secret=""
+
+cleanup() {
+  trap '' INT TERM
+  if [ -n "$stack" ]; then
+    # End `local run` before stopping the stack, or it could still start the backend afterwards.
+    kill -TERM -- "-$stack" 2>/dev/null || true
+    for _ in $(seq 20); do kill -0 -- "-$stack" 2>/dev/null || break; sleep 0.5; done
+    kill -KILL -- "-$stack" 2>/dev/null || true
+    aws amplifygen3 local stop > /dev/null 2>&1 || true
+  fi
+  if [ -n "$made_secret" ]; then rm -f "$secret"; fi
+  rm -rf "$out"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # The stack won't start without a value for this name. The tests sign in by email, so it is never used.
-if [ ! -f .secrets/client_secrets.env ]; then
+if [ ! -f "$secret" ]; then
   mkdir -p .secrets
-  echo "GITHUB_CLIENT_SECRET=unused-by-the-database-tests" > .secrets/client_secrets.env
+  made_secret=1
+  echo "GITHUB_CLIENT_SECRET=unused-by-the-database-tests" > "$secret"
 fi
 
 # `local run` applies the migrations, then stays in the foreground as the app's dev server.
+# Job control gives it a process group of its own, so that cleanup ends everything it started.
+set -m
 aws amplifygen3 local run "$@" > "$log" 2>&1 < /dev/null &
 stack=$!
-trap 'aws amplifygen3 local stop > /dev/null 2>&1 || true; rm -rf "$out"' EXIT
+set +m
 
 pending() { aws amplifygen3 local migration list --output text --query 'length(data.pending)' 2>/dev/null || true; }
 until [ "$(pending)" = 0 ]; do

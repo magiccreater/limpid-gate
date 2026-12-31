@@ -34,8 +34,10 @@ jobs:
       # Taken from the download after checking AWS's PGP signature on it. Change both together.
       AWS_CLI_SHA256: "79708dd15abac523dbc878ee4354169651b35c3b7590794402ce9bfe01117606"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
           cache: "npm"

@@ -43,7 +43,6 @@ Unless a row says otherwise, everything here runs on every pull request. "CI" is
 | 12 | `src/lib/dashboard/replay.test.ts` AC-123; `scripts/check-replay.mjs` (run by hand) | CI, partly |
 
 Still open before release:
-- **1:** the `database` job has only been run on a developer machine so far. Confirm it is green on its first pull request.
 - **9:** re-run against live models once Bedrock access is back.
 - **12:** the public mode is a replay that calls no model and writes nothing, so there is no budget to stop at.
 
