@@ -189,7 +189,7 @@ The free plans are small (checked 2026-12-30). OpenRouter allows 50 free request
 
 **Pull request diffs then leave your AWS account.** NVIDIA's free models may keep prompts and train on them, so with any hosted model configured the app reviews **public repositories only** and records an error for private ones. Code goes only to the models you list, and changing the list makes every earlier pass stale.
 
-For local development put them in `.env.local` (git-ignored) and restart `aws amplifygen3 local run`. For Amplify, `bash scripts/t004/push-secrets.sh` stores the three `GITHUB_*` values as secrets on `preview` and sets `LIMPID_TRUSTED_CHECKS` to `15368:verify`. Set the others with `aws amplifygen3 var set <NAME> <value> --env preview` (add `--secret` and leave out the value for keys, `LIMPID_KEY_ENCRYPTION_KEY` included).
+For local development put them in `.env.local` (git-ignored) and restart `aws amplifygen3 local run`. For Amplify, first create the app (`aws amplifygen3 create` in step 8). Then `bash scripts/t004/push-secrets.sh` stores the three `GITHUB_*` values as secrets on `preview` and sets `LIMPID_TRUSTED_CHECKS` to `15368:verify`. Set the others with `aws amplifygen3 var set <NAME> <value> --env preview` (add `--secret` and leave out the value for keys, `LIMPID_KEY_ENCRYPTION_KEY` included).
 
 **Scans and model reviews also need `LIMPID_DRAIN_SECRET`** (at least 32 random characters) on the app. The webhook uses it to start them; without it they never run and the gate stays pending.
 
@@ -214,7 +214,7 @@ Then replace all three `clientId` values in `amplify.jsonc` (preview, production
 # Local stack: create this gitignored file, then add one line in your editor: GITHUB_CLIENT_SECRET=<your secret>
 # `aws amplifygen3 local run` won't start without it.
 mkdir -p .secrets && touch .secrets/client_secrets.env && chmod 600 .secrets/client_secrets.env
-# Deployed: `aws amplifygen3 deploy` is refused until this is set.
+# Deployed: after `aws amplifygen3 create` (step 8). `aws amplifygen3 deploy` is refused until this is set.
 sed -n 's/^GITHUB_CLIENT_SECRET=//p' .secrets/client_secrets.env | tr -d '\n' | aws amplifygen3 var set GITHUB_CLIENT_SECRET --secret --scope BACKEND --env preview
 ```
 
