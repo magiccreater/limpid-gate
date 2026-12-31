@@ -12,6 +12,7 @@
  * reply without usage is refused. A service that gives no answer at all (over its limit,
  * down, refusing the key) is `ReviewerUnavailable`, the only thing a backup may step in for.
  */
+import type { PriceTable } from "./cost";
 import { answerBody } from "./parse";
 import { ReviewerUnavailable, type ReviewModel, type ReviewModelRequest, type ReviewModelResponse } from "./types";
 
@@ -96,6 +97,10 @@ const ROUTES: Readonly<Record<string, Route>> = {
 };
 
 export const HOSTED_MODELS: readonly string[] = Object.keys(ROUTES);
+/** What the hosted models cost unless LIMPID_MODEL_PRICES says otherwise: every one of them runs on a free plan. */
+export const HOSTED_PRICES: PriceTable = Object.fromEntries(HOSTED_MODELS.map((id) => [id, { inputPerMillion: 0, outputPerMillion: 0 }]));
+/** What `LIMPID_REVIEWER_MODELS=free` stands for. Amplify allows 4,096 bytes for all settings, and these ids are long. */
+export const FREE_REVIEWERS = `openrouter/${NEMOTRON_ULTRA}:free|openrouter/${NEMOTRON_SUPER}:free,groq/qwen/qwen3.8-27b`;
 /** The service that runs this model, or undefined for a Bedrock id. */
 export const hostedServiceOf = (id: string): HostedService | undefined => (Object.hasOwn(ROUTES, id) ? ROUTES[id].service : undefined);
 

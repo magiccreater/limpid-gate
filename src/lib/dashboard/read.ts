@@ -25,6 +25,10 @@ function configuredRequiredFamilies(env: Record<string, string | undefined> = pr
   return Math.max(2, families.size);
 }
 
+// The free database sleeps after 5 minutes without visitors, and the first read has to wait for it to wake.
+// Until then the page shows its loading state. At 5 s that first visitor got the old recording instead.
+const LEDGER_TIMEOUT_MS = 20_000;
+
 let cachedForUrl: { url: string; read: () => Promise<Dashboard> } | null = null;
 
 // No URL params, user-controlled filters, findings, account identities or
@@ -62,7 +66,7 @@ export async function readDashboard(): Promise<Dashboard> {
           .order("evaluated_at", { referencedTable: "pull_requests.revisions.gate_decisions", ascending: false })
           .limit(1, { referencedTable: "pull_requests.revisions.gate_decisions" })
           .limit(2)
-          .abortSignal(AbortSignal.timeout(5000));
+          .abortSignal(AbortSignal.timeout(LEDGER_TIMEOUT_MS));
         if (error || !data) throw new Error("Ledger unavailable");
         return data as unknown as Repo[];
       }, DASHBOARD_CACHE_TTL_MS),

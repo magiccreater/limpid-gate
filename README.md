@@ -162,8 +162,8 @@ It saves the App's credentials to `.secrets/github-app.json` (mode 600, git-igno
 | `GITHUB_WEBHOOK_SECRET` | Secret GitHub signs webhooks with (`webhook_secret`). Empty means every webhook is rejected. |
 | `LIMPID_SKIP_BLOCKED_REVIEWS` | `true` skips the model reviews when the secret scan or the weak-crypto scan already blocks the change, which saves their cost. The reviews run once a new commit clears the scan. Default `false`: they run anyway, so the author sees every finding at once |
 | `LIMPID_TRUSTED_CHECKS` | Comma-separated `appId:checkName` pairs whose results count as evidence, e.g. `15368:verify` for a GitHub Actions job named `verify` |
-| `LIMPID_REVIEWER_MODELS` | Comma-separated reviewer model ids from `src/lib/review/allowlist.ts`, one per model family. `a\|b` makes `b` the backup of `a` (below) |
-| `LIMPID_MODEL_PRICES` | JSON with each reviewer's `inputPerMillion` and `outputPerMillion` in USD. A model without a price is refused |
+| `LIMPID_REVIEWER_MODELS` | Comma-separated reviewer model ids from `src/lib/review/allowlist.ts`, one per model family. `a\|b` makes `b` the backup of `a` (below). `free` stands for the free list below |
+| `LIMPID_MODEL_PRICES` | JSON with each Bedrock reviewer's `inputPerMillion` and `outputPerMillion` in USD. A Bedrock model without a price is refused. The free hosted models cost 0 unless you set a price |
 | `LIMPID_REVIEW_DAILY_CAP_USD` | The most each installation may spend on model reviews a day, in USD. Default `1` |
 | `OPENROUTER_API_KEY`, `GROQ_API_KEY` | The operator's own keys for `openrouter/...` and `groq/...` reviewers. Used only for the installations listed in the next row |
 | `LIMPID_OPERATOR_INSTALLATIONS` | Comma-separated GitHub installation ids that may use the operator's keys and Bedrock (below). Unset means nobody |
@@ -177,7 +177,7 @@ The operator is whoever runs the server. The operator's keys and Bedrock review 
 
 #### Reviewer models
 
-Reviews run on Amazon Bedrock by default. If your AWS account can't call Bedrock, free hosted models can review instead, each with a price of 0:
+Reviews run on Amazon Bedrock by default. If your AWS account can't call Bedrock, free hosted models can review instead. Set `LIMPID_REVIEWER_MODELS=free`, which is short for:
 
 ```
 LIMPID_REVIEWER_MODELS=openrouter/nvidia/nemotron-3-ultra-550b-a55b:free|openrouter/nvidia/nemotron-3.5-super-vl:free,groq/qwen/qwen3.8-27b
@@ -186,6 +186,8 @@ LIMPID_REVIEWER_MODELS=openrouter/nvidia/nemotron-3-ultra-550b-a55b:free|openrou
 That is two reviewers, NVIDIA and Qwen, and the first has a backup. **A backup steps in only when the model before it gives no answer**: over its limit, down or too slow. A "fail" or an invalid reply is final. A backup must be the same model family, so it never changes how many families reviewed, and the ledger records each model that was tried. If no model answers, the gate stays closed and the review is due again after 90 seconds, 15 minutes, 2 hours and 12 hours; it runs when the jobs route is next called.
 
 The free plans are small (checked 2026-12-30). OpenRouter allows 50 free requests a day over all its models, so its backup helps in an outage but not once the day's requests are used. Groq allows 100 requests a day, and 8,000 tokens a minute for this model, so a large pull request can't be reviewed there. These limits apply to each account, so with their own keys everyone uses their own. OpenRouter requests refuse to pay. Keep the Groq account on its free plan, because a paid one would be billed.
+
+Amplify allows 4,096 bytes for all of an environment's settings together, and the App's private key takes about 1,700. If a deploy fails with `BINDING_RESOLUTION_FAILED`, shorten or remove a setting.
 
 **Pull request diffs then leave your AWS account.** NVIDIA's free models may keep prompts and train on them, so with any hosted model configured the app reviews **public repositories only** and records an error for private ones. Code goes only to the models you list, and changing the list makes every earlier pass stale.
 

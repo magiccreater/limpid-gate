@@ -18,7 +18,7 @@ import { PostgresLedgerStore, type AiKeyStore } from "../ledger/store";
 import { parseReviewerIds, resolveReviewers } from "../review/allowlist";
 import { bedrockClient, bedrockReviewModel, type ConverseClient } from "../review/bedrock";
 import { parsePriceTable } from "../review/cost";
-import { hostedReviewModel, hostedServiceOf } from "../review/hosted";
+import { HOSTED_PRICES, hostedReviewModel, hostedServiceOf } from "../review/hosted";
 import type { ModelChoice, ReviewConfig } from "../review/jobs";
 import { candidatesOf, type ReviewModel } from "../review/types";
 import type { SignoffDeps } from "../signoff/handler";
@@ -40,7 +40,7 @@ export function reviewConfig(
   env: Record<string, string | undefined> = process.env,
   makeClient: (region: string) => ConverseClient = bedrockClient,
 ): ReviewConfig {
-  const prices = parsePriceTable(env.LIMPID_MODEL_PRICES);
+  const prices = { ...HOSTED_PRICES, ...parsePriceTable(env.LIMPID_MODEL_PRICES) };
   const reviewers = resolveReviewers(parseReviewerIds(env.LIMPID_REVIEWER_MODELS), prices);
   const cap = env.LIMPID_REVIEW_DAILY_CAP_USD === undefined ? DEFAULT_REVIEW_DAILY_CAP_USD : Number(env.LIMPID_REVIEW_DAILY_CAP_USD);
   if (!Number.isFinite(cap) || cap < 0) throw new Error("LIMPID_REVIEW_DAILY_CAP_USD must be a non-negative number");
