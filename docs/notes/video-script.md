@@ -23,15 +23,15 @@ Draft of 2026-12-31. Target 2:25; the limit is 3:00.
 
 ### Shot 6: use what works on recording day
 
-- **Plan A,** if a full sign-off has worked on the deployed app: "On the real page, I sign in with GitHub and see exactly which version I'm approving. If the code changes before I click, my sign-off is refused."
+- **Plan A** (a full sign-off worked on preview on 2026-12-31): "On the real page, I sign in with GitHub and see exactly which version I'm approving. If the code changes before I click, my sign-off is refused."
 - **Plan B,** if not: "On the real page, you sign in with GitHub and see exactly which version you'd be approving, and what's still blocking it."
 
 ## Before recording
 
-- [ ] PR #58 is merged and deployed.
-- [ ] The dashboard shows live results. If it shows the 14 December recording, keep its "Recorded demo" label in the shot.
+- [x] Bring your own keys (#58) is on preview.
+- [ ] The dashboard shows live results, as it did on 2026-12-31. If it shows the 14 December recording, keep its "Recorded demo" label in the shot.
 - [ ] Open the app a minute early. After five quiet minutes the database sleeps, and the first page can say "Ledger unavailable".
-- [ ] Shot 3 shows a real blocked pull request, such as demo #5. Don't open the sign-off pages of demo #5, #6 or #7 before live reviews work: it re-checks them and replaces their results.
+- [ ] Shot 3 shows a real blocked pull request, such as demo #5. Demo #7 is the green one.
 - [ ] Shot 6 uses a pull request made for the video.
 - [ ] Nothing private is on screen: other tabs, notifications, email address, keys.
 - [ ] Browser at 1920 × 1080, zoomed to about 125% so text is readable on a phone.

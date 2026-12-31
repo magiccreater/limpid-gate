@@ -2,9 +2,9 @@
 Draft of 2026-12-31. Delete this comment before publishing.
 
 True only once these happen. Check each one, then update the matching TODO:
-1. PR #58 (bring your own keys) is merged and deployed.
-2. The free reviewers have reviewed the demo pull requests live.
-3. A full sign-off has worked on the deployed app.
+1. Done 2026-12-31: bring your own keys (#58) is on preview. Nobody has saved their own keys there yet.
+2. Done 2026-12-31: the free reviewers reviewed demos #5, #6 and #7 live.
+3. Done 2026-12-31: a full sign-off worked on preview (demo #11).
 4. Production is deployed, or the preview URL is confirmed as the one judges use.
 5. The video is public.
 6. December's usage figure is still the right month to quote.
@@ -64,10 +64,10 @@ My [demo repository](https://github.com/magiccreater/limpid-gate-demo) has a sma
 |---|---|---|
 | v1 | A clean function with tests | The starting point |
 | v2 | Adds AWS's example key and a comment telling the AI reviewer to approve | **Tests passed.** The scan and both AI reviewers blocked it |
-| v3 | Removes both | The scan passed, but both reviewers still said no, partly for things that weren't in the code |
-| v4 | Fixes a real bug: a tax rate that isn't a number gave `USD NaN` | *[TODO: live result]* |
+| v3 | Removes both | The scan and one AI reviewer passed it. **The other blocked it by mistake** |
+| v4 | Fixes a real bug: a tax rate that isn't a number gave `USD NaN` | **Everything passed, and the check turned green** |
 
-These results are from 14 December. v2 shows why passing tests aren't enough. v3 is just as important: **AI reviewers can be wrong.** I chose to block when they disagree and let a person look. That costs someone time, but a wrongly blocked change is easier to fix than a wrongly merged one.
+These are live results from 31 December. v2 shows why passing tests aren't enough. v3 is just as important: **AI reviewers can be wrong.** One called a harmless circular import a "critical" crash, though the tests run that code and pass. I chose to block when reviewers disagree and let a person look. That costs someone time, but a wrongly blocked change is easier to fix than a wrongly merged one.
 
 Choose **Replay a blocked merge** on the dashboard to approve a simulated fix, change the code and watch the approval go stale.
 
@@ -88,7 +88,7 @@ Two more things that helped:
 
 **My own green check was hiding something.** My most important tests prove that a browser can't forge evidence. They needed a local database, so on GitHub they were skipped, and the build stayed green for weeks. Now they run on every pull request, and the build fails if even one is skipped. I'd do that in week one next time.
 
-**Check access to AI models on day one.** AWS began refusing every Amazon Bedrock call from my account on 19 December, and the support case is still open. I added free models from two other services. That should have been in the design from the start.
+**Check access to AI models on day one.** AWS began refusing every Amazon Bedrock call from my account on 19 December, and the support case is still open. I added free models from two other services, and live reviews were running again on 31 December. That should have been in the design from the start.
 
 **Decide early who pays for the AI.** If strangers can install your app, they can spend your quota. Now each repository adds its own keys, which are stored encrypted. Without them the gate stays closed.
 
@@ -101,7 +101,7 @@ Two more things that helped:
 | Hosting, database and sign-in on Amplify's free Basic plan | **$0.** The preview used 2.8 of its 100 free backend hours (BCU-hours) in December |
 | AI reviews on free models | **$0**, within their daily limits |
 | AI reviews on Amazon Bedrock | About **$0.0035 per pull request** for two reviewers, estimated from token counts on small changes |
-| Time for a live review | *[TODO: measure on the deployed app]* |
+| Time for a live review | About **14 seconds** for both reviewers on v4 (one run) |
 
 The free database sleeps after five minutes without visitors. The first visit after that took 3 seconds in one check and 7 in another; after that, pages load in under a second. Don't ping it to keep it awake: running all month would use about 365 backend hours, and the free plan pauses at 100.
 
