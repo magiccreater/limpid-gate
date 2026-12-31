@@ -157,7 +157,7 @@ export interface ReviewQueue {
    * revision, ever: one that ended without a final answer while its PR was closed or moved is queued again.
    */
   enqueueReview(revisionId: number): Promise<number>;
-  /** Leases due jobs, the one due first first. Jobs that wait for AI keys come after all others (T-029). */
+  /** Leases due jobs, the one due first first. Jobs that wait for AI keys, or that a saved key made due, come after all others (T-029). */
   takeReviewJobs(now: Date, leaseUntil: Date, limit: number): Promise<ReviewJob[]>;
   /**
    * Records the outcome only if the caller still holds the lease. If one of the repository's keys was saved during
@@ -199,8 +199,8 @@ export interface AiKeyStore {
   saveAiKey(repo: RepoId, service: string, sealed: string): Promise<void>;
   /** Deleting a key that isn't there is fine. */
   deleteAiKey(repo: RepoId, service: string): Promise<void>;
-  /** Deletes every key of an installation that no longer exists. */
-  deleteInstallationKeys(githubInstallationId: number): Promise<void>;
+  /** Deletes the keys of these repositories, which left the installation; of all of them if `githubRepoIds` is left out. */
+  deleteInstallationKeys(githubInstallationId: number, githubRepoIds?: number[]): Promise<void>;
 }
 
 export interface LedgerStore extends GateLedger, ReviewQueue, AiKeyStore {
@@ -418,8 +418,8 @@ export class MemoryLedgerStore implements LedgerStore {
     const current = [...this.prs].filter(([k, pr]) => k.startsWith(prefix) && !pr.closed).map(([, pr]) => pr.currentRevision);
     for (const j of this.reviewJobs) {
       if (!current.includes(j.revisionId) || !this.unanswered(j.revisionId, j.status)) continue;
-      if (j.leaseToken) Object.assign(j, { rerun: true, attempts: 0, waitsForKeys: false, requeueOnOpen: false });
-      else this.requeue(j);
+      if (j.leaseToken) Object.assign(j, { rerun: true, attempts: 0, waitsForKeys: true, requeueOnOpen: false });
+      else this.requeue(j, true);
     }
   }
 
@@ -431,12 +431,15 @@ export class MemoryLedgerStore implements LedgerStore {
     return status !== "done" || latest.size === 0 || [...latest.values()].some((s) => s !== "pass");
   }
 
-  private requeue(j: MemoryLedgerStore["reviewJobs"][number]) {
-    Object.assign(j, { status: "pending", attempts: 0, nextAttemptAt: this.clock(), waitsForKeys: false, rerun: false, requeueOnOpen: false });
+  private requeue(j: MemoryLedgerStore["reviewJobs"][number], last = false) {
+    Object.assign(j, { status: "pending", attempts: 0, nextAttemptAt: this.clock(), waitsForKeys: last, rerun: false, requeueOnOpen: false });
   }
 
-  async deleteInstallationKeys(githubInstallationId: number) {
-    for (const k of this.keys.keys()) if (k.startsWith(`${githubInstallationId}:`)) this.keys.delete(k);
+  async deleteInstallationKeys(githubInstallationId: number, githubRepoIds?: number[]) {
+    for (const k of this.keys.keys()) {
+      const [installation, repo] = k.split(":").map(Number);
+      if (installation === githubInstallationId && (!githubRepoIds || githubRepoIds.includes(repo))) this.keys.delete(k);
+    }
   }
 
   async deleteAiKey(repo: RepoId, service: string) {
@@ -547,7 +550,7 @@ export class MemoryLedgerStore implements LedgerStore {
     j.leaseToken = null;
     if (j.rerun && note !== "pr_moved" && this.unanswered(j.revisionId, outcome === "done" ? "done" : "retry")) {
       j.lastError = outcome === "done" ? null : clip("dead" in outcome ? outcome.dead : outcome.error);
-      this.requeue(j);
+      this.requeue(j, true);
       return "retry" as const;
     }
     j.rerun = false;
@@ -982,9 +985,11 @@ export class PostgresLedgerStore implements LedgerStore {
     check(error, "delete AI key");
   }
 
-  async deleteInstallationKeys(githubInstallationId: number) {
-    const { error } = await this.db.from("repo_ai_keys").delete().eq("github_installation_id", githubInstallationId);
-    check(error, "delete an installation's AI keys");
+  async deleteInstallationKeys(githubInstallationId: number, githubRepoIds?: number[]) {
+    const all = () => this.db.from("repo_ai_keys").delete().eq("github_installation_id", githubInstallationId);
+    if (!githubRepoIds) return check((await all()).error, "delete an installation's AI keys");
+    // The ids go in the request's address, so send a limited number at a time.
+    for (let i = 0; i < githubRepoIds.length; i += 100) check((await all().in("github_repo_id", githubRepoIds.slice(i, i + 100))).error, "delete removed repositories' AI keys");
   }
 
   private async markedReviews(revisionId: number, mark: "invalidReply" | "noAiKey") {

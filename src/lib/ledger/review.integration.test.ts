@@ -262,6 +262,32 @@ describe.skipIf(!RUN)("T-008b review queue and budget (local stack)", () => {
       }
     });
 
+    it("AC-299: jobs that a saved key made due go after all others", async () => {
+      const [waiting, running] = [await project(), await project()];
+      const now = later();
+      const job = (await takeAll(now)).find((j) => j.id === running.id)!;
+      await waiting.save();
+      await running.save();
+      expect(await store.finishReviewJob(job, 1, { retryAt: now, error: "HTTP 401" })).toBe("retry");
+      await waiting.save(); // no lease or another run's: either way it goes last
+      const fresh = await project();
+      const order = (await takeAll(later())).map((j) => j.id);
+      expect(order).toContain(fresh.id);
+      for (const p of [waiting, running]) expect(order.indexOf(p.id)).toBeGreaterThan(order.indexOf(fresh.id));
+    });
+
+    it("AC-303: only the named repositories' keys are deleted, and none when none is named", async () => {
+      const id = randomInt(1, 2 ** 40);
+      const repos = Array.from({ length: 151 }, (_, n) => ({ githubInstallationId: id, githubRepoId: n + 1 }));
+      await Promise.all(repos.map((r) => store.saveAiKey(r, "Groq", "v1:test")));
+      const left = async () => (await svc.from("repo_ai_keys").select("github_repo_id").eq("github_installation_id", id)).data!.map((r) => Number(r.github_repo_id));
+      await store.deleteInstallationKeys(id, []);
+      expect(await left()).toHaveLength(151);
+      await store.deleteInstallationKeys(id, repos.slice(0, 150).map((r) => r.githubRepoId));
+      expect(await left()).toEqual([151]);
+      await store.deleteInstallationKeys(id);
+    });
+
     it("AC-303: an installation's keys go together, and no other's", async () => {
       const p = await project();
       const other = { ...p.repo, githubInstallationId: p.repo.githubInstallationId + 1 };

@@ -6,14 +6,14 @@ Owner's decision, 2026-12-31: nobody else may use the operator's AI. Everyone el
 1. **The operator's keys and Bedrock are for listed installations only.** `LIMPID_OPERATOR_INSTALLATIONS` is a comma-separated list of GitHub installation ids. Unset or empty means nobody. Anything but positive integers throws at startup.
 2. **Every other repository needs its own keys**, one for each hosted service (OpenRouter, Groq) that the configured reviewers and their backups use. Never mix: a repository with some of its keys missing doesn't fall back to the operator's.
 3. A listed installation always uses the operator's keys; its repositories can't save keys.
-4. **No key means no pass.** The reviewers record the error "AI key missing" once, the gate stays closed, no model is called, and the job is due again in an hour with its attempts back at 0. Such jobs are taken only after every other due job, so they never hold up a review that can run.
+4. **No key means no pass.** The reviewers record the error "AI key missing" once, the gate stays closed, no model is called, and the job is due again in an hour with its attempts back at 0. Such jobs are taken only after every other due job, so they never hold up other reviews.
 5. The reviewer list, the free-models-only routes, the public-repositories-only rule and the budget are the same for everyone. A repository can't choose models.
 6. If the configured reviewers include a Bedrock model, an unlisted repository can't be reviewed; the error says so.
 
-7. **Saving a key gets waiting reviews going again.** In the same database transaction, the review jobs of that repository's open pull requests (current revision only) become pending and due now with 0 attempts, unless the reviewers' answers are final: a fail or an invalid reply from any attempt, or a job that ended with every reviewer passing. A pass is never asked for again. This doesn't start the queue: the job runs at the next webhook or hourly run, if the schedule is on, so nothing promises a time.
+7. **Saving a key gets waiting reviews going again.** In the same database transaction, the review jobs of that repository's open pull requests (current revision only) become pending and due now with 0 attempts, unless the reviewers' answers are final: a fail or an invalid reply from any attempt, or a job that ended with every reviewer passing. A pass is never asked for again. These jobs too are taken after every other due job, because the saved key may be one of two, or be refused. This doesn't start the queue: the job runs at the next webhook or hourly run, if the schedule is on, so nothing promises a time.
 8. **A key saved during a run** doesn't touch that run or its lease. The run may have used the old key, so unless the answer is final the job is due again as soon as it ends, with 0 attempts. If the run died, the next one takes over when the lease ends. A dead run's budget reservation still counts as spent.
 9. **Reopening.** A job whose pull request was closed, or on other commits when it ran, ends. When the same revision is seen open again, a job that ended without a final answer is queued again.
-10. When the App is uninstalled (GitHub's signed `installation` event, action `deleted`), all of that installation's keys are deleted. The ledger keeps its history.
+10. When the App is uninstalled (GitHub's signed `installation` event, action `deleted`), all of that installation's keys are deleted. When repositories are removed from it (`installation_repositories`, action `removed`), theirs are. The ledger keeps its history.
 
 ## Storage
 - Keys belong to one repository: (GitHub installation id, GitHub repository id, service). A repository id under another installation is a different row.
@@ -45,8 +45,8 @@ Shows which keys are saved, saves, replaces and deletes them. The key field is a
 - AC-296: only a live admin can read the state, save or delete; a writer can't; cross-site writes are refused.
 - AC-297: no API reply, log line or error contains any part of a key. A reviewer's reply that contains any of the keys used for that repository whole, plain or JSON-escaped, is an invalid reply and isn't stored. **Not covered:** a reply that repeats only part of a key, or splits or re-encodes it. That can't be told reliably from other text, so it could be stored as a finding. A key only gets into a reply if it is in the change itself; keys are never put in a prompt.
 - AC-298: the screen never shows a saved key and clears the field after saving.
-- AC-299: a newly queued review is taken before any number of overdue jobs that wait for keys; among other jobs the one due first goes first.
-- AC-300: after a refused key is replaced, the review runs, even if the job had given up; GitHub errors while waiting for keys never end a job; final answers stay final.
+- AC-299: a newly queued review is taken before any number of overdue jobs that wait for keys or that a saved key made due; among other jobs the one due first goes first.
+- AC-300: after a refused key is replaced, the review runs, even if the job had given up; isolated GitHub errors while waiting for keys never end a job (five in a row do, until a key is saved or the pull request is reopened or changed); final answers stay final.
 - AC-301: a pull request closed while its job waited, then reopened on the same revision, is reviewed.
 - AC-302: a key saved while the job runs gets its own run after that one, never beside it, and within the daily budget.
-- AC-303: every stored key can be seen and deleted, and uninstalling the App deletes them all.
+- AC-303: every stored key can be seen and deleted, uninstalling the App deletes them all, and removing a repository from it deletes that one's.

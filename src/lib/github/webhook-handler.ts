@@ -84,6 +84,7 @@ interface WebhookPayload {
   action?: string;
   installation?: { id?: number };
   repository?: { id?: number; name: string; owner: { login: string } };
+  repositories_removed?: { id?: number }[];
   pull_request?: { number: number };
   check_run?: { name: string; head_sha: string; app?: { id: number } | null; pull_requests?: { number: number }[] };
 }
@@ -101,6 +102,12 @@ async function affectedPrs(
     // The App was uninstalled, and GitHub never uses the id again. The ledger keeps its history.
     await deps.store.deleteInstallationKeys(installationId);
     return { ignored: "installation deleted; its AI keys are gone" };
+  }
+  if (eventName === "installation_repositories" && payload.action === "removed" && installationId) {
+    // Nobody can see or delete these keys on the settings page any more.
+    const ids = (payload.repositories_removed ?? []).flatMap((r) => (r.id ? [r.id] : []));
+    await deps.store.deleteInstallationKeys(installationId, ids);
+    return { ignored: "repositories removed; their AI keys are gone" };
   }
   if (!installationId || !repository) return { ignored: "no installation or repository" };
   const owner = repository.owner.login;

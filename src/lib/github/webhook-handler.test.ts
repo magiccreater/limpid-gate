@@ -290,6 +290,19 @@ describe("handleWebhook (T-006)", () => {
     expect(gh.calls).toBe(calls);
   });
 
+  it("AC-303: removing repositories from the App deletes their AI keys, and no others", async () => {
+    const { store, deps } = setup();
+    for (const [githubInstallationId, githubRepoId] of [[INSTALL, 99], [INSTALL, 100], [INSTALL, 101], [4, 99]]) await store.saveAiKey({ githubInstallationId, githubRepoId }, "Groq", "v1:x");
+    const event = { action: "removed", installation: { id: INSTALL }, repositories_removed: [{ id: 99 }, { id: 100 }] };
+    expect((await handleWebhook(delivery("d-1", "installation_repositories", event, "wrong"), deps)).status).toBe(401);
+    await handleWebhook(delivery("d-2", "installation_repositories", { ...event, action: "added" }), deps);
+    await handleWebhook(delivery("d-3", "installation_repositories", { ...event, repositories_removed: [] }), deps);
+    await handleWebhook(delivery("d-4", "installation_repositories", { ...event, repositories_removed: undefined }), deps);
+    expect(store.keys.size).toBe(4);
+    expect((await handleWebhook(delivery("d-5", "installation_repositories", event), deps)).status).toBe(200);
+    expect([...store.keys.keys()]).toEqual([`${INSTALL}:101:Groq`, "4:99:Groq"]);
+  });
+
   it("AC-301: GitHub's reopened event lets a review that had given up run again; other events don't", async () => {
     const { store, deps } = setup();
     deps.reviews = { reviewers: [{ modelId: "test/a", family: "nvidia" }, { modelId: "test/b", family: "qwen" }], prices: {}, dailyCapUsd: 1 };

@@ -366,6 +366,21 @@ describe("whose AI keys a review uses (T-029)", () => {
       expect((await drain()).deferred.length).toBeGreaterThan(1);
     });
 
+    it("AC-299: saving one key of two, or refused ones, doesn't put a repository's many reviews ahead of others", async () => {
+      store.clock = () => new Date(time);
+      const byName: Record<string, ReturnType<typeof project>> = { ours: project(OURS, "acme/ours") };
+      const many = Array.from({ length: 20 }, (_, n) => (byName[`w${n}`] = project({ ...ALICE, githubRepoId: 5000 + n }, `acme/w${n}`)));
+      for (const p of many) await p.gate();
+      const drain = () => runReviewJobs({ store, github: async (_i, _o, repo) => ((time += 1_200), byName[repo].client), reviews: byName.ours.reviews }, { now: () => new Date(time) });
+      for (let i = 0; i < 20; i++) await drain();
+      for (let n = 0; n < 20; n++) await save({ ...ALICE, githubRepoId: 5000 + n }, "bob", n % 2 ? ["Groq"] : ["OpenRouter", "Groq"]);
+      time += 1;
+      await byName.ours.gate();
+      store.reviewJobs.at(-1)!.nextAttemptAt = new Date(time);
+      expect((await drain()).reviewed).toHaveLength(1);
+      expect(await byName.ours.gate()).toBe("pass");
+    });
+
     it("AC-299: among other jobs, the one due first runs first, not the oldest", async () => {
       const a = project(OURS, "acme/a");
       const b = project({ ...OURS, githubRepoId: 701 }, "acme/b");
@@ -536,6 +551,14 @@ describe("whose AI keys a review uses (T-029)", () => {
       (k) => reply({ [k]: 1 }), // an unknown field's name is quoted in the error
     ];
     let n = 0;
+    // Nested too deeply for a recursive search; the field's name would be quoted in the stored error.
+    const deep = secret("alice", "Groq");
+    respond = (model) => ok(model, `{"verdict":"fail","summary":"s","findings":[],"${escaped(deep)}":${"[".repeat(5_000)}${"]".repeat(5_000)}}`);
+    p.gh.pull = { ...p.gh.pull, headSha: "e".repeat(40) };
+    await p.gate();
+    await p.run();
+    expect(store.evidence.some((e) => e.kind === "model_review")).toBe(true);
+    expect(JSON.stringify(store.evidence)).not.toContain(deep.slice(0, 5));
     for (const service of ["OpenRouter", "Groq"] as const) {
       for (const place of places) {
         for (const write of [(k: string) => k, escaped]) {

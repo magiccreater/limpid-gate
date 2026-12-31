@@ -112,20 +112,29 @@ const NO_ANSWER = new Set([401, 402, 403, 404, 408, 413, 429]);
 
 /** Every string in a parsed answer, field names included: an error quotes unknown ones. */
 function stringsIn(value: unknown): string[] {
-  if (typeof value === "string") return [value];
-  if (!value || typeof value !== "object") return [];
-  return Object.entries(value).flatMap(([name, v]) => [name, ...stringsIn(v)]);
+  const found: string[] = [];
+  const left = [value]; // not recursive: a deeply nested answer would overflow the stack and skip the check
+  while (left.length > 0) {
+    const v = left.pop();
+    if (typeof v === "string") found.push(v);
+    else if (v && typeof v === "object") for (const [name, inner] of Object.entries(v)) {
+      found.push(name);
+      left.push(inner);
+    }
+  }
+  return found;
 }
 
 /** Whether the reply holds one of these keys whole, as it is or escaped. A part of one can't be told from other text. */
 function repeats(text: string, keys: (string | undefined)[]): boolean {
-  let parts = [text];
+  let answer: unknown = null;
   try {
-    parts = [text, ...stringsIn(JSON.parse(answerBody(text) ?? ""))];
+    answer = JSON.parse(answerBody(text) ?? "");
   } catch {
     // Not a verdict, so none of it is stored.
   }
-  return keys.some((key) => !!key && parts.some((part) => part.includes(key)));
+  const parts = stringsIn(answer);
+  return keys.some((key) => !!key && (text.includes(key) || parts.some((part) => part.includes(key))));
 }
 
 export function hostedReviewModel(keys: Partial<Record<HostedService, string>>, send: typeof fetch = fetch): ReviewModel {

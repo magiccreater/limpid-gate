@@ -1,8 +1,9 @@
 -- T-029, from the review of #58: jobs that wait for AI keys must not hold up other reviews, and a review must not be
 -- lost for good once the right keys are saved.
 --
--- waits_for_keys:  the last run ended because the repository has no usable AI keys. Such a job is taken only after
---                  every other due job. Saving a key clears it, so the hourly look is just a fallback.
+-- waits_for_keys:  the last run ended because the repository has no usable AI keys, or a key was saved since. Such a
+--                  job is taken only after every other due job: the saved key may be one of two, or be refused.
+--                  Saving a key makes the job due now, so the hourly look is just a fallback.
 -- rerun:           a key was saved while a run held the job. The lease stays; the job runs again after it.
 -- requeue_on_open: the PR was closed, or GitHub showed another commit, when the job ended. If this revision is seen
 --                  open again and has no final answer, limpid_enqueue_review queues the job once more.
@@ -123,7 +124,7 @@ begin
     -- A key was saved during this run, which may have used the old one: the new one gets a fresh start.
     update public.review_jobs r
        set attempts = 0, next_attempt_at = now(), lease_until = null, lease_token = null, last_error = p_error,
-           waits_for_keys = false, rerun = false
+           waits_for_keys = true, rerun = false
      where r.id = p_id;
     return 'retry';
   end if;
@@ -171,7 +172,7 @@ as $$
      for update of j
   )
   update public.review_jobs j
-     set status = 'pending', attempts = 0, finished_at = null, waits_for_keys = false, requeue_on_open = false,
+     set status = 'pending', attempts = 0, finished_at = null, waits_for_keys = true, requeue_on_open = false,
          rerun = j.lease_token is not null,
          next_attempt_at = case when j.lease_token is null then now() else j.next_attempt_at end
     from blocked b
