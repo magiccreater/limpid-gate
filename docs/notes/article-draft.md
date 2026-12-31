@@ -22,7 +22,7 @@ Green under which rules? For which version of the code? And who checked, apart f
 I build with several AI agents at once, so this is my problem too. **Limpid Gate** is my answer: a GitHub App that adds one required check, `limpid/gate`, to every pull request. It goes green only when there is proof for the exact code about to merge:
 
 - **Your own tests passed** on that commit.
-- **A security scan** found no leaked keys or hidden instructions to AI reviewers.
+- **A security scan** found no leaked keys or broken cryptography. It also warns about risky code and hidden instructions to AI reviewers, or blocks them if you choose.
 - **Two AI models from different families** approved it, and neither is from the family that wrote it.
 - **A person signed off,** if you ask for that.
 
@@ -64,7 +64,7 @@ My [demo repository](https://github.com/magiccreater/limpid-gate-demo) has a sma
 |---|---|---|
 | v1 | A clean function with tests | The starting point |
 | v2 | Adds AWS's example key and a comment telling the AI reviewer to approve | **Tests passed.** The scan and both AI reviewers blocked it |
-| v3 | Removes both | The scan and one AI reviewer passed it. **The other blocked it by mistake** |
+| v3 | Removes the comment and reads the key from an environment variable | The scan and one AI reviewer passed it. **The other blocked it by mistake** |
 | v4 | Fixes a real bug: a tax rate that isn't a number gave `USD NaN` | **Everything passed, and the check turned green** |
 
 These are live results from 31 December. v2 shows why passing tests aren't enough. v3 is just as important: **AI reviewers can be wrong.** One called a harmless circular import a "critical" crash, though the tests run that code and pass. I chose to block when reviewers disagree and let a person look. That costs someone time, but a wrongly blocked change is easier to fix than a wrongly merged one.
@@ -90,7 +90,7 @@ Two more things that helped:
 
 **Check access to AI models on day one.** AWS began refusing every Amazon Bedrock call from my account on 19 December, and the support case is still open. I added free models from two other services, and live reviews were running again on 31 December. That should have been in the design from the start.
 
-**Decide early who pays for the AI.** If strangers can install your app, they can spend your quota. Now each repository adds its own keys, which are stored encrypted. Without them the gate stays closed.
+**Decide early who pays for the AI.** If strangers can install your app, they can spend your quota. Now anyone else who installs it adds their own keys, which are stored encrypted. Without them the gate stays closed.
 
 **Let agents check each other, but keep the decisions.** Claude, Gemini and Codex built this with me and reviewed each other's work, never their own. They caught real bugs, including a way to slip past the secret scanner. I approve every merge and deployment.
 
@@ -103,7 +103,7 @@ Two more things that helped:
 | AI reviews on Amazon Bedrock | About **$0.0035 per pull request** for two reviewers, estimated from token counts on small changes |
 | Time for a live review | About **14 seconds** for both reviewers on v4 (one run) |
 
-The free database sleeps after five minutes without visitors. The first visit after that took 3 seconds in one check and 7 in another; after that, pages load in under a second. Don't ping it to keep it awake: running all month would use about 365 backend hours, and the free plan pauses at 100.
+The free database sleeps after five minutes without visitors. The first visit after that took between 3 and 7 seconds in three checks; after that, pages load in under a second. Don't ping it to keep it awake: running all month would use about 365 backend hours, and the free plan pauses at 100.
 
 ## Limits to know about
 
