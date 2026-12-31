@@ -44,6 +44,7 @@ describe("sign-off (T-013b)", () => {
     expect((await decide()).kind).toBe("pending");
     const seen = await view();
     expect(seen).toMatchObject({ state: "ready", login: "octo", signoffs: [], headSha: pull.headSha });
+    expect(seen.steps!.map((s) => [s.name, s.status])).toEqual([["CI: verify", "passed"], ["Human sign-off", "action"]]);
     const res = await post({ revisionId: seen.revisionId });
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toContain("no-store");

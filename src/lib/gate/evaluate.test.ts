@@ -77,7 +77,7 @@ describe("evaluateGate (T-007)", () => {
     const stricter = policy({ requiredCiChecks: [{ appId: CI_APP, name: "verify" }, { appId: CI_APP, name: "lint" }] });
     expect(evaluateGate({ policy: stricter, evidence: [ci(1, "pass")], signedOff: false })).toEqual({
       decision: "pending",
-      reasons: ["CI check `lint` (app 15368) hasn't reported on this revision yet."],
+      reasons: ["CI check `lint` (app 15368) hasn't reported on this revision yet. If it already ran, re-run it: runs from before the rules or the base branch changed don't count."],
     });
   });
 
