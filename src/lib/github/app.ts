@@ -159,22 +159,36 @@ async function orNull<T>(answer: Promise<T>): Promise<T | null> {
 }
 
 /** The App's installation on a repository, or null if there is none (or no such repository). */
-export async function repoInstallation(config: ReturnType<typeof readAppConfig>, owner: string, repo: string): Promise<number | null> {
-  const found = await orNull(github<{ id: number }>(`/repos/${owner}/${repo}/installation`, createAppJwt(config.appId, config.privateKeyPem)));
+export async function repoInstallation(config: ReturnType<typeof readAppConfig>, owner: string, repo: string, signal?: AbortSignal): Promise<number | null> {
+  const found = await orNull(github<{ id: number }>(`/repos/${owner}/${repo}/installation`, createAppJwt(config.appId, config.privateKeyPem), { signal }));
   return found?.id ?? null;
+}
+
+/** GitHub's id of the repository with this name now, or null if there's no such one. */
+export async function repoId(token: string, owner: string, repo: string): Promise<number | null> {
+  return (await orNull(github<{ id: number }>(`/repos/${owner}/${repo}`, token)))?.id ?? null;
 }
 
 /**
  * The account's current login if it can write to the repository now, else null.
  * Logins can be renamed and reused, so the answer must be for the same account id.
  */
-export async function writerLogin(token: string, owner: string, repo: string, githubUserId: number): Promise<string | null> {
+export function writerLogin(token: string, owner: string, repo: string, githubUserId: number): Promise<string | null> {
+  // GitHub reports "maintain" as write and "triage" as read here.
+  return loginWith(["admin", "write"], token, owner, repo, githubUserId);
+}
+
+/** The same for administering the repository (T-029). */
+export function adminLogin(token: string, owner: string, repo: string, githubUserId: number): Promise<string | null> {
+  return loginWith(["admin"], token, owner, repo, githubUserId);
+}
+
+async function loginWith(permissions: readonly string[], token: string, owner: string, repo: string, githubUserId: number): Promise<string | null> {
   const user = await orNull(github<{ login: string }>(`/user/${githubUserId}`, token));
   if (!user) return null;
   const path = `/repos/${owner}/${repo}/collaborators/${encodeURIComponent(user.login)}/permission`;
   const access = await orNull(github<{ permission: string; user: { id: number } | null }>(path, token));
-  // GitHub reports "maintain" as write and "triage" as read here.
-  return access?.user?.id === githubUserId && (access.permission === "admin" || access.permission === "write") ? user.login : null;
+  return access?.user?.id === githubUserId && permissions.includes(access.permission) ? user.login : null;
 }
 
 /** The pull request, or null if there's no such one. */

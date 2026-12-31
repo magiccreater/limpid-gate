@@ -5,19 +5,21 @@
  */
 import { createClient } from "@aws-amplifygen3/backend-client-js";
 import { fromNodeProviderChain } from "@aws-sdk/credential-providers";
-import { compareDiff, findPull, getPull, installationToken, listAppDeliveries, listCheckRuns, openPullsForCommit, publishGateCheck, readAppConfig, readBranchFile, redeliverAppDelivery, repoInstallation, writerLogin, type ApiPull } from "../github/app";
+import { adminLogin, compareDiff, findPull, getPull, installationToken, listAppDeliveries, listCheckRuns, openPullsForCommit, publishGateCheck, readAppConfig, readBranchFile, redeliverAppDelivery, repoId, repoInstallation, writerLogin, type ApiPull, type GitHubAppConfig } from "../github/app";
 import type { DeliveryApi } from "../github/redeliver";
 import { jobRunner, type RepoGitHub, type WebhookDeps } from "../github/webhook-handler";
 import { runReconcileJobs } from "../gate/jobs";
 import type { PullSnapshot } from "../gate/reconcile";
 import { MAX_POLICY_BYTES, parseRepoPolicy, POLICY_FILE } from "../gate/repo-policy";
 import { parseTrustedChecks } from "../gate/spike";
-import { PostgresLedgerStore } from "../ledger/store";
+import type { AiKeysDeps } from "../ai-keys/handler";
+import { openKeys, parseMasterKey, parseOperatorInstallations, servicesOf } from "../ai-keys/vault";
+import { PostgresLedgerStore, type AiKeyStore } from "../ledger/store";
 import { parseReviewerIds, resolveReviewers } from "../review/allowlist";
 import { bedrockClient, bedrockReviewModel, type ConverseClient } from "../review/bedrock";
 import { parsePriceTable } from "../review/cost";
 import { hostedReviewModel, hostedServiceOf } from "../review/hosted";
-import type { ReviewConfig } from "../review/jobs";
+import type { ModelChoice, ReviewConfig } from "../review/jobs";
 import { candidatesOf, type ReviewModel } from "../review/types";
 import type { SignoffDeps } from "../signoff/handler";
 import { requestSigner } from "./signer";
@@ -31,6 +33,8 @@ export const DEFAULT_REVIEW_DAILY_CAP_USD = 1;
  * app's Bedrock integration sets; without it a configured review records an error, so the gate stays
  * closed rather than passing unreviewed. `openrouter/...` and `groq/...` reviewers (T-026) need OPENROUTER_API_KEY
  * and GROQ_API_KEY in the same way. Only the list decides where code is sent: a backup is used only if it is named there.
+ *
+ * This is the operator's own setup, with the operator's keys. Never run jobs with it: the app uses `appReviewConfig`.
  */
 export function reviewConfig(
   env: Record<string, string | undefined> = process.env,
@@ -64,6 +68,39 @@ export function reviewConfig(
         }
       : undefined;
   return { reviewers, prices, dailyCapUsd: cap, model, ...(reviewers.length ? { requireTrustedAuthor: true } : {}), ...(skip === "true" ? { skipBlocked: true } : {}) };
+}
+
+/**
+ * The configuration the app runs with (T-029): the operator's client goes only to the installations in
+ * LIMPID_OPERATOR_INSTALLATIONS. Every other repository needs its own key for each hosted service the reviewers use.
+ */
+export function appReviewConfig(keyStore: AiKeyStore, env: Record<string, string | undefined> = process.env, makeClient?: (region: string) => ConverseClient): ReviewConfig {
+  const operators = parseOperatorInstallations(env.LIMPID_OPERATOR_INSTALLATIONS);
+  const config = reviewConfig(env, makeClient);
+  const ids = config.reviewers.flatMap(candidatesOf);
+  const services = servicesOf(ids);
+  const missing = (detail: string): ModelChoice => ({ missing: { title: "AI key missing", detail } });
+  return {
+    ...config,
+    async modelFor(repo) {
+      if (operators.has(repo.githubInstallationId)) return { model: config.model };
+      if (ids.some((id) => !hostedServiceOf(id))) {
+        return missing("A configured reviewer runs on Amazon Bedrock, which only the operator's own repositories may use. No key can be added for it, so this repository can't be reviewed here.");
+      }
+      const own = await openKeys(keyStore, masterKey(env), repo);
+      if (services.some((s) => !own[s])) {
+        return missing(`This repository is reviewed with its own AI keys, and needs one for each of: ${services.join(", ")}. A repository admin can save them in Limpid Gate's settings for this repository. After that, the review can take an hour or more to start.`);
+      }
+      return { model: hostedReviewModel(own) };
+    },
+  };
+}
+
+/** Null: nobody can save or use their own keys, so their gates stay closed. */
+function masterKey(env: Record<string, string | undefined>): Buffer | null {
+  const key = parseMasterKey(env.LIMPID_KEY_ENCRYPTION_KEY);
+  if (!key && env.LIMPID_KEY_ENCRYPTION_KEY?.trim()) console.error(JSON.stringify({ source: "ai-keys", error: "LIMPID_KEY_ENCRYPTION_KEY must be 32 bytes in base64; repositories' own keys can't be used" }));
+  return key;
 }
 
 /** Start this app's jobs route and stop waiting once the request is on its way. */
@@ -110,8 +147,9 @@ async function pullSnapshot(token: string, owner: string, repo: string, pull: Ap
   };
 }
 
-function repoGitHub(token: string, owner: string, repo: string): RepoGitHub {
+function repoGitHub(config: GitHubAppConfig, token: string, owner: string, repo: string): RepoGitHub {
   return {
+    installation: (signal) => repoInstallation(config, owner, repo, signal),
     getPull: async (prNumber, signal) => pullSnapshot(token, owner, repo, await getPull(token, owner, repo, prNumber, signal), signal),
     async listCheckRuns(sha, signal) {
       const list = await listCheckRuns(token, owner, repo, sha, signal);
@@ -153,13 +191,14 @@ export function deliveryApi(): DeliveryApi {
 
 export function webhookDeps(): WebhookDeps {
   const config = readAppConfig();
+  const store = ledgerStore();
   const tokens = new Map<number, Promise<string>>();
   return {
     secret: process.env.GITHUB_WEBHOOK_SECRET ?? "",
     trusted: parseTrustedChecks(process.env.LIMPID_TRUSTED_CHECKS),
     ourAppId: Number(config.appId),
-    store: ledgerStore(),
-    reviews: reviewConfig(),
+    store,
+    reviews: appReviewConfig(store),
     kickDrain,
     async github(githubInstallationId, owner, repo, signal) {
       if (!tokens.has(githubInstallationId)) {
@@ -168,7 +207,7 @@ export function webhookDeps(): WebhookDeps {
         token.catch(() => tokens.delete(githubInstallationId));
         tokens.set(githubInstallationId, token);
       }
-      return repoGitHub(await tokens.get(githubInstallationId)!, owner, repo);
+      return repoGitHub(config, await tokens.get(githubInstallationId)!, owner, repo);
     },
   };
 }
@@ -201,6 +240,26 @@ export function signoffDeps(): SignoffDeps {
       const id = await deps.store.enqueueReconcile(pr);
       const run = await runReconcileJobs(deps.store, jobRunner(deps), { ids: [id], limit: 1, budgetMs });
       if (!run.done.includes(id)) throw new Error(`reconcile job ${id} is still queued`);
+    },
+  };
+}
+
+export function aiKeysDeps(): AiKeysDeps {
+  const store = ledgerStore();
+  return {
+    store,
+    modelIds: reviewConfig().reviewers.flatMap(candidatesOf),
+    operators: parseOperatorInstallations(process.env.LIMPID_OPERATOR_INSTALLATIONS),
+    masterKey: masterKey(process.env),
+    signer: (request) => requestSigner(request),
+    async repo(owner, repo) {
+      const config = readAppConfig();
+      const githubInstallationId = await repoInstallation(config, owner, repo);
+      if (githubInstallationId === null) return null;
+      const token = await installationToken(config, githubInstallationId);
+      const githubRepoId = await repoId(token, owner, repo);
+      if (githubRepoId === null) return null;
+      return { githubInstallationId, githubRepoId, isAdmin: async (githubUserId) => (await adminLogin(token, owner, repo, githubUserId)) !== null };
     },
   };
 }

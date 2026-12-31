@@ -39,6 +39,8 @@ export interface RepoGitHub extends GateGitHub {
   openPullsForCommit(sha: string, signal?: AbortSignal): Promise<number[]>;
   /** The base...head diff, or null when it's too large for GitHub to give or for us to review (T-008b). */
   compareDiff?(base: string, head: string, signal?: AbortSignal): Promise<string | null>;
+  /** The App's installation the repository is under now, or null (T-029). */
+  installation?(signal?: AbortSignal): Promise<number | null>;
 }
 
 export interface WebhookDeps {
@@ -81,7 +83,8 @@ export function jobRunner(deps: Pick<WebhookDeps, "github" | "trusted" | "ourApp
 interface WebhookPayload {
   action?: string;
   installation?: { id?: number };
-  repository?: { name: string; owner: { login: string } };
+  repository?: { id?: number; name: string; owner: { login: string } };
+  repositories_removed?: { id?: number }[];
   pull_request?: { number: number };
   check_run?: { name: string; head_sha: string; app?: { id: number } | null; pull_requests?: { number: number }[] };
 }
@@ -95,6 +98,17 @@ async function affectedPrs(
 ): Promise<{ prs: PrRef[] } | { ignored: string }> {
   const installationId = payload.installation?.id;
   const repository = payload.repository;
+  if (eventName === "installation" && payload.action === "deleted" && installationId) {
+    // The App was uninstalled, and GitHub never uses the id again. The ledger keeps its history.
+    await deps.store.deleteInstallationKeys(installationId);
+    return { ignored: "installation deleted; its AI keys are gone" };
+  }
+  if (eventName === "installation_repositories" && payload.action === "removed" && installationId) {
+    // Nobody can see or delete these keys on the settings page any more.
+    const ids = (payload.repositories_removed ?? []).flatMap((r) => (r.id ? [r.id] : []));
+    await deps.store.deleteInstallationKeys(installationId, ids);
+    return { ignored: "repositories removed; their AI keys are gone" };
+  }
   if (!installationId || !repository) return { ignored: "no installation or repository" };
   const owner = repository.owner.login;
   const repo = repository.name;
@@ -103,6 +117,9 @@ async function affectedPrs(
   if (eventName === "pull_request") {
     if (!payload.action || !PULL_ACTIONS.includes(payload.action)) return { ignored: payload.action ?? "no action" };
     if (!payload.pull_request) return { ignored: "no pull_request" };
+    // We ignore "closed" events, so this may be the first we hear of it. A review that ended without a final answer
+    // gets another try when the reconcile below sees the PR open.
+    if (payload.action === "reopened" && repository.id) await deps.store.requeueOnOpen(installationId, repository.id, payload.pull_request.number);
     return { prs: [ref(payload.pull_request.number)] };
   }
   if (eventName === "check_run") {

@@ -12,6 +12,7 @@
  * reply without usage is refused. A service that gives no answer at all (over its limit,
  * down, refusing the key) is `ReviewerUnavailable`, the only thing a backup may step in for.
  */
+import { answerBody } from "./parse";
 import { ReviewerUnavailable, type ReviewModel, type ReviewModelRequest, type ReviewModelResponse } from "./types";
 
 export type HostedService = "OpenRouter" | "Groq";
@@ -109,6 +110,33 @@ const isCount = (n: unknown): n is number => Number.isSafeInteger(n) && (n as nu
 /** Statuses that mean the service didn't review: bad key, no balance, model gone, timed out, too large for the plan, over a limit. */
 const NO_ANSWER = new Set([401, 402, 403, 404, 408, 413, 429]);
 
+/** Every string in a parsed answer, field names included: an error quotes unknown ones. */
+function stringsIn(value: unknown): string[] {
+  const found: string[] = [];
+  const left = [value]; // not recursive: a deeply nested answer would overflow the stack and skip the check
+  while (left.length > 0) {
+    const v = left.pop();
+    if (typeof v === "string") found.push(v);
+    else if (v && typeof v === "object") for (const [name, inner] of Object.entries(v)) {
+      found.push(name);
+      left.push(inner);
+    }
+  }
+  return found;
+}
+
+/** Whether the reply holds one of these keys whole, as it is or escaped. A part of one can't be told from other text. */
+function repeats(text: string, keys: (string | undefined)[]): boolean {
+  let answer: unknown = null;
+  try {
+    answer = JSON.parse(answerBody(text) ?? "");
+  } catch {
+    // Not a verdict, so none of it is stored.
+  }
+  const parts = stringsIn(answer);
+  return keys.some((key) => !!key && (text.includes(key) || parts.some((part) => part.includes(key))));
+}
+
 export function hostedReviewModel(keys: Partial<Record<HostedService, string>>, send: typeof fetch = fetch): ReviewModel {
   const route = (id: string) => (Object.hasOwn(ROUTES, id) ? ROUTES[id] : undefined);
   return {
@@ -139,8 +167,9 @@ export function hostedReviewModel(keys: Partial<Record<HostedService, string>>, 
           redirect: "error",
           signal: request.signal,
         });
-      } catch (e) {
-        if (request.signal.aborted) throw e; // reviewChunk knows whether this was its timeout or the job ending
+      } catch {
+        // reviewChunk knows whether this was its timeout or the job ending. Never rethrow what fetch threw: it can quote a header.
+        if (request.signal.aborted) throw request.signal.reason;
         throw new ReviewerUnavailable(`${r.service} could not be reached`);
       }
       if (!response.ok) {
@@ -148,7 +177,13 @@ export function hostedReviewModel(keys: Partial<Record<HostedService, string>>, 
         const error = `${r.service} refused the review (HTTP ${response.status})`;
         throw NO_ANSWER.has(response.status) || response.status >= 500 ? new ReviewerUnavailable(error) : new Error(error);
       }
-      const body = (await response.json()) as Completion | null;
+      let body: Completion | null;
+      try {
+        body = (await response.json()) as Completion | null;
+      } catch {
+        if (request.signal.aborted) throw request.signal.reason;
+        throw new Error(`${r.service} sent a reply that isn't JSON`); // the parser's own message quotes the reply
+      }
       const input = body?.usage?.prompt_tokens;
       const output = body?.usage?.completion_tokens;
       if (!isCount(input) || !isCount(output)) {
@@ -164,6 +199,8 @@ export function hostedReviewModel(keys: Partial<Record<HostedService, string>>, 
         return { text: "", error: `Incomplete ${r.service} review`, usage };
       }
       const text = choice.message?.content;
+      // A finding can quote the change, and the change can contain this key. Never store it.
+      if (typeof text === "string" && repeats(text, Object.values(keys))) return { text: "", error: `${r.service} repeated a secret in its reply`, usage };
       return { text: typeof text === "string" ? text : "", usage };
     },
   };

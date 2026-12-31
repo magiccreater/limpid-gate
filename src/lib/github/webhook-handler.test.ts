@@ -267,6 +267,55 @@ describe("handleWebhook (T-006)", () => {
     expect(gh.calls).toBe(0);
   });
 
+  it("AC-303: uninstalling the App deletes that installation's AI keys, once the signature is checked, and nothing else", async () => {
+    const { store, gh, deps } = setup();
+    await handleWebhook(delivery("d-1", "pull_request", prOpened), deps);
+    const calls = gh.calls;
+    const kept = () => JSON.stringify([store.revisions, store.evidence, store.decisions]);
+    const before = kept();
+    for (const [githubInstallationId, githubRepoId] of [[INSTALL, 99], [INSTALL, 100], [4, 99], [421, 99]]) await store.saveAiKey({ githubInstallationId, githubRepoId }, "Groq", "v1:x");
+    const gone = { action: "deleted", installation: { id: INSTALL } };
+    expect((await handleWebhook(delivery("d-2", "installation", gone, "wrong"), deps)).status).toBe(401);
+    for (const action of ["created", "suspend", "new_permissions_accepted"]) await handleWebhook(delivery(`d-${action}`, "installation", { ...gone, action }), deps);
+    await handleWebhook(delivery("d-3", "installation_repositories", gone), deps);
+    expect(store.keys.size).toBe(4);
+
+    const failed = vi.spyOn(store, "deleteInstallationKeys").mockRejectedValueOnce(new Error("database is down"));
+    expect((await handleWebhook(delivery("d-4", "installation", gone), deps)).status).toBe(500); // so GitHub's redelivery repairs it
+    failed.mockRestore();
+    expect((await handleWebhook(delivery("d-4", "installation", gone), deps)).status).toBe(200);
+    expect((await handleWebhook(delivery("d-5", "installation", gone), deps)).status).toBe(200);
+    expect([...store.keys.keys()]).toEqual(["4:99:Groq", "421:99:Groq"]);
+    expect(kept()).toBe(before);
+    expect(gh.calls).toBe(calls);
+  });
+
+  it("AC-303: removing repositories from the App deletes their AI keys, and no others", async () => {
+    const { store, deps } = setup();
+    for (const [githubInstallationId, githubRepoId] of [[INSTALL, 99], [INSTALL, 100], [INSTALL, 101], [4, 99]]) await store.saveAiKey({ githubInstallationId, githubRepoId }, "Groq", "v1:x");
+    const event = { action: "removed", installation: { id: INSTALL }, repositories_removed: [{ id: 99 }, { id: 100 }] };
+    expect((await handleWebhook(delivery("d-1", "installation_repositories", event, "wrong"), deps)).status).toBe(401);
+    await handleWebhook(delivery("d-2", "installation_repositories", { ...event, action: "added" }), deps);
+    await handleWebhook(delivery("d-3", "installation_repositories", { ...event, repositories_removed: [] }), deps);
+    await handleWebhook(delivery("d-4", "installation_repositories", { ...event, repositories_removed: undefined }), deps);
+    expect(store.keys.size).toBe(4);
+    expect((await handleWebhook(delivery("d-5", "installation_repositories", event), deps)).status).toBe(200);
+    expect([...store.keys.keys()]).toEqual([`${INSTALL}:101:Groq`, "4:99:Groq"]);
+  });
+
+  it("AC-301: GitHub's reopened event lets a review that had given up run again; other events don't", async () => {
+    const { store, deps } = setup();
+    deps.reviews = { reviewers: [{ modelId: "test/a", family: "nvidia" }, { modelId: "test/b", family: "qwen" }], prices: {}, dailyCapUsd: 1 };
+    const event = (id: string, action: string) => delivery(id, "pull_request", { ...prOpened, action, repository: { ...repo, id: 99 } });
+    await handleWebhook(event("d-1", "opened"), deps);
+    expect(store.reviewJobs).toHaveLength(1);
+    Object.assign(store.reviewJobs[0], { status: "dead", attempts: 5 });
+    await handleWebhook(event("d-2", "edited"), deps);
+    expect(store.reviewJobs[0].status).toBe("dead");
+    expect((await handleWebhook(event("d-3", "reopened"), deps)).status).toBe(200);
+    expect(store.reviewJobs).toEqual([expect.objectContaining({ status: "pending", attempts: 0 })]);
+  });
+
   it("ledger failures: a claim that throws answers 500 and is logged; a finish that throws after the work still answers 200", async () => {
     const { store, gh, deps, logs } = setup();
     gh.addCi(A, "success");

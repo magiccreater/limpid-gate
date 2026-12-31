@@ -19,7 +19,8 @@ export type ParseResult = { ok: true; verdict: ReviewVerdict } | { ok: false; er
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
-function unwrap(text: string): string | null {
+/** The JSON object in an answer, without the code fence around it, or null. */
+export function answerBody(text: string): string | null {
   const t = text.trim();
   const fenced = /^```(?:json)?[ \t]*\n([\s\S]*?)\n```$/.exec(t);
   const body = fenced ? fenced[1].trim() : t;
@@ -50,7 +51,7 @@ function finding(raw: unknown, i: number): ReviewFinding | string {
 export function parseVerdict(text: string): ParseResult {
   if (typeof text !== "string" || !text.trim()) return { ok: false, error: "empty answer" };
   if (text.length > MAX_ANSWER_CHARS) return { ok: false, error: `answer longer than ${MAX_ANSWER_CHARS} characters` };
-  const body = unwrap(text);
+  const body = answerBody(text);
   if (!body) return { ok: false, error: "answer is not a single JSON object" };
   let raw: unknown;
   try {
