@@ -1,61 +1,49 @@
-# Limpid Gate — Hackathon Demo Video Script (< 3 Minutes)
+# Limpid Gate: demo video script
 
-> **Video description must start with:** `#AWSAmplifyCompetition`
-> **Audio:** Voiceover only (no copyrighted music).
-> **Target length:** ~2:20 (strictly under 3:00; spoken script below is under 400 words).
-> **Before recording:** Complete the `TODO` items marked below once preview sign-off, Bedrock access, and production deploy are verified.
+Draft of 2026-12-31. Target 2:25; the limit is 3:00.
 
----
+**The rules require:**
+- The voiceover says it was made for the AWS Amplify Your Ideas Competition (shot 1).
+- The description starts with `#AWSAmplifyCompetition`.
+- The video is public on YouTube, Vimeo, Facebook Video or Youku.
+- No music or logos you don't have permission to use. Crop GitHub's logo and other people's avatars out of every shot.
 
-## Shot List
+## Script
 
-| Shot | Time | Screen / Visual | Status / Notes |
-| --- | --- | --- | --- |
-| 1 | 0:00–0:20 | Limpid Gate dashboard (`/`) showing recorded demo PRs | Ready on preview (`https://preview-mqfx--limpid-gate.amplify.app`) |
-| 2 | 0:20–0:45 | Simple slide: same commit, policy v1 (green) → policy v2 (old pass no longer counts), then the four parts of one revision: PR, head, base, policy | Static slide (no third-party logos/trademarks) |
-| 3 | 0:45–1:25 | Dashboard (`/`) inspecting `codex/v2` (#5) and `codex/v3` (#6), then stepping through **Replay a blocked merge** (v1 → v2 stale → v3) | Ready on preview (uses sanitized Dec 14 recording + local replay) |
-| 4 | 1:25–1:55 | Click **Sign-off status** → `/pr/{owner}/{repo}/{number}`: GitHub sign-in, revision SHAs, reasons, and **Sign off on this revision** | `[TODO: record after full live sign-off verification on preview/production]` |
-| 5 | 1:55–2:15 | Dashboard **Evidence log** and **Review costs** + `/install` page (`Install on your repo`, `.limpid.yml`, required check) | `/install` ready; cost figure based on Dec 14 & Dec 18 token estimates |
-| 6 | 2:15–2:30 | Architecture diagram (Next.js on Amplify Gen 3, Managed PostgreSQL + RLS, GitHub App, in-app Bedrock review jobs) + repo URL | Ready |
+| # | Time | On screen | Voiceover |
+|---|---|---|---|
+| 1 | 0:00–0:15 | A list of pull requests, all green. Then the Limpid Gate name | Your coding agent opened thirty pull requests overnight, and they're all green. But who checked them? I'm Chintan, and I made Limpid Gate for the AWS Amplify Your Ideas Competition. |
+| 2 | 0:15–0:38 | Dashboard, **codex/v2**. Point at CI passed, then secret scan failed, then the two failed reviews | Here's a change written by an AI. The tests pass. But it contains an access key, and a hidden comment telling the AI reviewer to approve it. Limpid Gate caught both. The security scan and two different AI models all said no. |
+| 3 | 0:38–0:55 | The pull request's merge box, cropped: `limpid/gate` failed, merging blocked | It's one required check on GitHub. Until there's proof for this exact code, the merge button stays blocked. |
+| 4 | 0:55–1:17 | Slide: "Same commit. Rules v1: passed. Rules v2: not checked yet" | Then I found a bigger problem. I changed my review rules, and nothing happened. GitHub doesn't know when your rules change, so a green check can outlive the rules behind it. So here, every pass belongs to one commit, one base branch and one version of the rules. |
+| 5 | 1:17–1:42 | **Replay a blocked merge**: Simulate a fix, confirm, simulate sign-off (green), then **Watch it go stale** | Watch it in the replay. We fix the code, the checks pass, and a person signs off. It's green. Now one new commit arrives, and that approval no longer counts. Even fresh checks aren't enough: a person has to confirm the new version. |
+| 6 | 1:42–1:58 | **Plan A:** the real sign-off page, signing one revision. **Plan B:** the same page, before signing | *(see below)* |
+| 7 | 1:58–2:12 | **Evidence log**, then **Review costs** | Every attempt stays in the evidence log, including the failures. And your code never runs on our server. We read the results of the tests you already have. |
+| 8 | 2:12–2:25 | Simple diagram: GitHub → Next.js on Amplify → Postgres ledger → AI reviewers. Then the app URL | It runs on AWS Amplify, with a Postgres ledger that browsers can't write to, on the free plan. It's open source. Try the replay yourself, no sign-in needed. |
 
----
+### Shot 6: use what works on recording day
 
-## Spoken Script
+- **Plan A** (a full sign-off worked on preview on 2026-12-31): "On the real page, I sign in with GitHub and see exactly which version I'm approving. If the code changes before I click, my sign-off is refused."
+- **Plan B,** if not: "On the real page, you sign in with GitHub and see exactly which version you'd be approving, and what's still blocking it."
 
-### [0:00 – 0:20] Hook & Required Disclosure (Shot 1)
+## Before recording
 
-> Hi, I'm Chintan, and I built Limpid Gate for the AWS Amplify Your Ideas competition.
->
-> Your coding agent opened 30 pull requests overnight. This morning they're all green. But green under which rules?
+- [x] Bring your own keys (#58) is on preview.
+- [ ] The dashboard shows live results, as it did on 2026-12-31. If it shows the 14 December recording, keep its "Recorded demo" label in the shot.
+- [ ] Open the app a minute early. After five quiet minutes the database sleeps, and the first page can say "Ledger unavailable".
+- [ ] Shot 3 shows a real blocked pull request, such as demo #5. Demo #7 is the green one.
+- [ ] Shot 6 uses a pull request made for the video.
+- [ ] Nothing private is on screen: other tabs, notifications, email address, keys.
+- [ ] Browser at 1920 × 1080, zoomed to about 125% so text is readable on a phone.
 
-### [0:20 – 0:45] A Green Check Can Outlive Its Rules (Shot 2)
+## Video description
 
-> GitHub can dismiss approvals on a new push. But when your review rules change, it sends no event, so a green check can outlive the rules behind it.
->
-> Limpid Gate ties every pass to the exact head, base and policy version, and a person can sign off on that exact revision. It's advisory until a repository requires `limpid/gate`.
+```text
+#AWSAmplifyCompetition Limpid Gate blocks AI-written code from merging until there is fresh, independent proof for that exact version.
 
-### [0:45 – 1:25] Dashboard & Replay: v1 → v2 → v3 (Shot 3)
+Made for the AWS Amplify Your Ideas Competition. #workplace-efficiency
 
-> Anyone can explore the public dashboard with no sign-in. These are the December 14 recorded runs on our demo repo, authored by OpenAI Codex.
->
-> On `codex/v2`, unit tests passed, yet the diff hid an AWS example key and a prompt-injection comment. The scanner and both non-author reviewers failed it.
->
-> In two early smoke runs on GitHub, `limpid/gate` went pending in 3.9 and 4.8 seconds after a push, and GitHub refused the merge with HTTP 405.
->
-> In the interactive replay, an approved v1 goes stale when a new commit or base update arrives—fresh checks alone cannot restore approval until v3 is re-verified and signed again.
-
-### [1:25 – 1:55] Live Human Sign-Off Screen (Shot 4)
-
-> Clicking **Sign-off status** opens the sign-off screen.
->
-> After signing in with GitHub, Limpid Gate checks live repository write access, shows the exact head and base SHAs, and lets you sign off only when all other required checks pass—refusing stale clicks if the PR changed underneath you.
-
-### [1:55 – 2:15] Audit Trail, Cost & Install (Shot 5)
-
-> Every attempt stays in the evidence log. Because we never run customer code, Amplify's free tier hosts the app and PostgreSQL ledger, and two Bedrock reviews on small diffs cost about a third of a cent per pull request, with a daily budget cap.
->
-> On the Install page, setup is three steps: install the App, commit `.limpid.yml` to your base branch, and require `limpid/gate`.
-
-### [2:15 – 2:30] Architecture & Close (Shot 6)
-
-> Under the hood: Next.js on AWS Amplify Gen 3, Managed PostgreSQL with Row-Level Security, GitHub auth, and in-app Bedrock review jobs. It's open source under Apache-2.0. Thanks for watching!
+Try it: https://preview-mqfx--limpid-gate.amplify.app  [TODO: production URL]
+Code (Apache-2.0): https://github.com/magiccreater/limpid-gate
+Article: [TODO]
+```

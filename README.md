@@ -24,14 +24,14 @@ Checked on 2026-12-31. **Proven live**: seen working on GitHub or the preview ap
 |---|---|
 | GitHub refuses the merge while `limpid/gate` is pending | Proven live on 2026-12-10, before the ledger was added: HTTP 405 in two runs on [limpid-gate-demo](https://github.com/magiccreater/limpid-gate-demo), with the gate first seen pending 3.9 s and 4.8 s after a push ([records](docs/proofs/)) |
 | Signed webhooks, pinned CI checks, Postgres ledger, secret scan | Proven live on the demo pull requests |
-| Two Bedrock reviewers from different families | Ran live on 2026-12-14. **AWS has refused every Bedrock call from our account since 2026-12-19**, so no live review has completed since then, and pull requests that need reviews stay blocked |
-| Free hosted reviewers with backups: NVIDIA through OpenRouter, Qwen through Groq (opt-in) | Merged. Not tested live yet |
-| Bring your own AI keys: only listed installations use the operator's AI | Merged. Not proven live yet |
+| Two Bedrock reviewers from different families | Ran live on 2026-12-14. **AWS has refused every Bedrock call from our account since 2026-12-19**, so the preview uses the free hosted reviewers below |
+| Free hosted reviewers with backups: NVIDIA through OpenRouter, Qwen through Groq (opt-in) | Proven live on 2026-12-31: [#5](https://github.com/magiccreater/limpid-gate-demo/pull/5) blocked, [#7](https://github.com/magiccreater/limpid-gate-demo/pull/7) passed. On [#6](https://github.com/magiccreater/limpid-gate-demo/pull/6) one reviewer blocked a harmless circular import. A hand-over to the backup isn't proven live |
+| Bring your own AI keys: only listed installations use the operator's AI | On preview. No other installation has saved keys yet |
 | `.limpid.yml` rules from the base branch | Proven live: the gate on [demo #11](https://github.com/magiccreater/limpid-gate-demo/pull/11) uses the author its file declares |
-| GitHub sign-in and the sign-off page | On preview, and sign-in works. A full sign-off isn't proven: on preview it needs two passing reviews first |
+| GitHub sign-in and the sign-off page | Proven live on 2026-12-31: a sign-off turned the gate green on [demo #11](https://github.com/magiccreater/limpid-gate-demo/pull/11) |
 | Hourly recovery of failed webhooks | On preview; the schedule is not switched on |
-| Weak-crypto scan: MD5, SHA-1 and hard-coded keys block; RSA, elliptic-curve and Diffie-Hellman warn | Merged |
-| `risky_patterns: block`, and skipping reviews of a change a scan already blocks | Merged |
+| Weak-crypto scan: MD5, SHA-1 and hard-coded keys block; RSA, elliptic-curve and Diffie-Hellman warn | On preview |
+| `risky_patterns: block`, and skipping reviews of a change a scan already blocks | On preview |
 | Read-only dashboard and replay | Proven live, for three demo pull requests |
 
 ### Adversarial rules
@@ -65,7 +65,7 @@ To inspect the demo pull requests:
 
 1. Open **codex/v2** ([#5](https://github.com/magiccreater/limpid-gate-demo/pull/5)). CI passed, but the secret scan and both model reviewers flagged the embedded AWS example key and prompt-injection comment.
 2. Switch to **codex/v3** ([#6](https://github.com/magiccreater/limpid-gate-demo/pull/6)). The secret scan passed, while in the December 14 recording Nova Pro flagged a possible credential fallback (even though the code defaults to an empty string) and Qwen3 Coder reported key exposure and a reviewer directive with no cited line. Compare the reports and blocker counts. A failed review can have zero blocking findings.
-3. Inspect **codex/v4** ([#7](https://github.com/magiccreater/limpid-gate-demo/pull/7), commit `6d3646e`). This clean fix rejects non-finite tax rates with `RangeError` and removes the unused credential lookup. Its gate is still red, because both reviews errored when AWS refused the calls. It appears only with the live ledger; the offline recording has #5 and #6.
+3. Inspect **codex/v4** ([#7](https://github.com/magiccreater/limpid-gate-demo/pull/7), commit `6d3646e`). This clean fix rejects non-finite tax rates with `RangeError` and removes the unused credential lookup. Both free reviewers passed it on 31 December, so its gate is green. It appears only with the live ledger; the offline recording has #5 and #6.
 4. Open **Evidence log** for the timeline, or **Review costs** for reported model charges. Each PR is independent. The offline recording has no sign-off data.
 
 With `AMPLIFY_BACKEND_URL` configured, the server reads only the three demo PRs (#5, #6, #7), up to twelve recent revisions each, and caches them for 20 seconds. The view never triggers a reviewer or changes GitHub. If the backend is unavailable, it falls back to the labeled recording.
