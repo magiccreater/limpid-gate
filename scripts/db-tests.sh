@@ -52,13 +52,27 @@ fi
 
 # `local run` applies the migrations, then stays in the foreground as the app's dev server.
 # Job control gives it a process group of its own, so that cleanup ends everything it started.
-set -m
-aws amplifygen3 local run "$@" > "$log" 2>&1 < /dev/null &
-stack=$!
-set +m
+start() {
+  set -m
+  aws amplifygen3 local run "$@" > "$log" 2>&1 < /dev/null &
+  stack=$!
+  set +m
+}
+start "$@"
 
 pending() { aws amplifygen3 local migration list --output text --query 'length(data.pending)' 2>/dev/null || true; }
+pulls=1
 until [ "$(pending)" = 0 ]; do
+  # The public image registry sometimes refuses a shared address, such as a CI runner's (HTTP 429), before any test
+  # has run. Only that failure is tried again; anything else fails at once.
+  if ! kill -0 "$stack" 2>/dev/null && [ "$pulls" -lt 4 ] && grep -q '"kind": "pull_failed"' "$log"; then
+    cat "$log" >&2
+    echo "Couldn't pull the local backend image (try $pulls of 4). Trying again in $((pulls * 30)) seconds." >&2
+    sleep $((pulls * 30))
+    pulls=$((pulls + 1))
+    start "$@"
+    continue
+  fi
   if ! kill -0 "$stack" 2>/dev/null || [ "$SECONDS" -gt 480 ]; then
     cat "$log" >&2
     echo "The local stack didn't start with every migration applied." >&2
