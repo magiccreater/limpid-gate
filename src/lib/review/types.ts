@@ -44,10 +44,22 @@ export interface ReviewModelResponse {
   usage: TokenUsage;
 }
 
-/** A model behind Bedrock's Converse API (T-008c) or OpenRouter (T-026); faked in tests. */
+/**
+ * The service gave no answer: over its limit, down, refusing the key, or too slow. Never thrown for a reply,
+ * however bad: a backup may step in for silence, not for a verdict or invalid output.
+ */
+export class ReviewerUnavailable extends Error {}
+
+/** A model behind Bedrock's Converse API (T-008c) or a hosted chat API (T-026); faked in tests. */
 export interface ReviewModel {
   /** Reserve the full input window when a provider cannot count the prompt. */
   inputCeiling?(modelId: string): number | undefined;
+  /** Output tokens one call may use, when the default is too few (a model that always reasons first). */
+  outputCeiling?(modelId: string): number | undefined;
+  /** How long one call may take, when the default is too short. */
+  timeoutMs?(modelId: string): number | undefined;
+  /** True when the host can't be held to zero retention, so only public code may be sent. */
+  publicOnly?(modelId: string): boolean;
   complete(request: ReviewModelRequest): Promise<ReviewModelResponse>;
 }
 
@@ -55,4 +67,9 @@ export interface ReviewModel {
 export interface Reviewer {
   modelId: string;
   family: ModelFamily;
+  /** Models of the same family, tried in order when the one before is unavailable (T-026). */
+  backups?: readonly string[];
 }
+
+/** The reviewer's own model, then its backups. */
+export const candidatesOf = (r: Reviewer): string[] => [r.modelId, ...(r.backups ?? [])];

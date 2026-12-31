@@ -21,6 +21,7 @@ import { reconcileGate, type GateGitHub } from "../gate/reconcile";
 import { ledgerDecider } from "../gate/ledger-decider";
 import { policyFromConfig } from "../gate/policy";
 import type { GatePolicy } from "../contracts";
+import { candidatesOf } from "../review/types";
 import type { ReviewConfig } from "../review/jobs";
 import { GITHUB_ACTIONS_APP_ID } from "../gate/repo-policy";
 import { isTrusted, type TrustedCheck } from "../gate/spike";
@@ -30,7 +31,7 @@ import { verifyWebhookSignature } from "./signature";
 
 /** The gate policy the webhook and the jobs route judge by: bound to the configured reviewer models. */
 export function gatePolicyFor(trusted: WebhookDeps["trusted"], reviews?: ReviewConfig): GatePolicy {
-  const policy = policyFromConfig(trusted, reviews?.reviewers.length ?? 0, reviews?.reviewers.map((r) => r.modelId));
+  const policy = policyFromConfig(trusted, reviews?.reviewers.length ?? 0, reviews?.reviewers.flatMap(candidatesOf));
   return policy.minModelFamilies > 0 ? { ...policy, authorFamily: null } : policy;
 }
 

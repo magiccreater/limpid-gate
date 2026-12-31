@@ -116,6 +116,21 @@ describe("review jobs (T-008b)", () => {
     expect(store.reviewJobs[0].status).toBe("done");
   });
 
+  it("test_ac_267: a reviewer that may only see public code is sent nothing from a private or unknown repository", async () => {
+    for (const isPublic of [undefined, false, true]) {
+      const model = { ...passingModel(), publicOnly: () => true };
+      const complete = vi.fn(model.complete);
+      const { store, gh, reconcile, review } = setup({ model: { ...model, complete }, requireTrustedAuthor: true });
+      gh.pull = { ...gh.pull, isPublic, repoPolicy: { kind: "ok", policy: { author: "openai" } } };
+      await reconcile();
+      await review();
+      expect(complete).toHaveBeenCalledTimes(isPublic ? 2 : 0);
+      const { evidence } = await store.snapshot(store.revisions[0].id);
+      expect(evidence.filter((e) => e.kind === "model_review").map((e) => e.status)).toEqual(isPublic ? ["pass", "pass"] : ["error", "error"]);
+      expect((await reconcile()).verdict).toBe(isPublic ? "pass" : "fail");
+    }
+  });
+
   it("test_ac_103: demo v2 fails the gate even with both reviewers saying pass (the secret scan blocks)", async () => {
     const { gh, reconcile, review } = setup();
     gh.diff = V2;

@@ -75,6 +75,34 @@ export function splitDiffByFile(diff: string): DiffFile[] {
   return sections.map((section) => ({ path: pathOf(section), text: section, changedLines: changedLinesOf(section) }));
 }
 
+export interface DiffLine {
+  text: string;
+  /** Set on hunk lines only: which side the line is on and its number there. */
+  at?: { side: "added" | "removed" | "context"; line: number };
+}
+
+/** Every line of a diff (one or more file sections) with the line number it has in the new file, or the old one if removed. */
+export function numberDiffLines(diff: string): DiffLine[] {
+  let oldLine = 0;
+  let newLine = 0;
+  let inHunk = false;
+  return diff.split("\n").map((text): DiffLine => {
+    const header = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(text);
+    if (header) {
+      oldLine = Number(header[1]);
+      newLine = Number(header[2]);
+      inHunk = true;
+    } else if (text.startsWith("diff --git ")) inHunk = false;
+    else if (inHunk && text.startsWith("+")) return { text, at: { side: "added", line: newLine++ } };
+    else if (inHunk && text.startsWith("-")) return { text, at: { side: "removed", line: oldLine++ } };
+    else if (inHunk && text.startsWith(" ")) {
+      oldLine++;
+      return { text, at: { side: "context", line: newLine++ } };
+    }
+    return { text };
+  });
+}
+
 export function planChunks(diff: string, limits: ReviewLimits = DEFAULT_REVIEW_LIMITS): ChunkPlan {
   const files = splitDiffByFile(diff);
   const changedLines = files.reduce((sum, f) => sum + f.changedLines, 0);

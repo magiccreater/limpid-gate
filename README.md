@@ -113,11 +113,21 @@ It saves the App's credentials to `.secrets/github-app.json` (mode 600, git-igno
 | `GITHUB_WEBHOOK_SECRET` | Secret GitHub signs webhooks with (`webhook_secret`). Empty means every webhook is rejected. |
 | `LIMPID_SKIP_BLOCKED_REVIEWS` | `true` skips the model reviews when the secret scan or the weak-crypto scan already blocks the change, which saves their cost. The reviews run once a new commit clears the scan. Default `false`: they run anyway, so the author sees every finding at once |
 | `LIMPID_TRUSTED_CHECKS` | Comma-separated `appId:checkName` pairs whose results count as evidence, e.g. `15368:verify` for a GitHub Actions job named `verify` |
-| `LIMPID_REVIEWER_MODELS` | Comma-separated reviewer model ids from `src/lib/review/allowlist.ts`, one per model family |
+| `LIMPID_REVIEWER_MODELS` | Comma-separated reviewer model ids from `src/lib/review/allowlist.ts`, one per model family. `a\|b` makes `b` the backup of `a` (below) |
 | `LIMPID_MODEL_PRICES` | JSON with each reviewer's `inputPerMillion` and `outputPerMillion` in USD. A model without a price is refused |
-| `OPENROUTER_API_KEY` | Only for `openrouter/...` reviewers (below) |
+| `OPENROUTER_API_KEY`, `GROQ_API_KEY` | Only for `openrouter/...` and `groq/...` reviewers (below) |
 
-Reviews run on Amazon Bedrock by default. If your AWS account can't call Bedrock, name `openrouter/amazon/nova-pro-v1,openrouter/qwen/qwen3-coder` as the reviewers instead. **Pull request diffs then leave your AWS account** for OpenRouter and the model's host (Amazon Bedrock under OpenRouter's account for Nova Pro, DeepInfra for Qwen3 Coder). Each request allows only that host and requires zero data retention. The app never switches services by itself, and changing the reviewers makes every earlier pass stale.
+Reviews run on Amazon Bedrock by default. If your AWS account can't call Bedrock, free hosted models can review instead, each with a price of 0:
+
+```
+LIMPID_REVIEWER_MODELS=openrouter/nvidia/nemotron-3-ultra-550b-a55b:free|openrouter/nvidia/nemotron-3.5-super-vl:free,groq/qwen/qwen3.8-27b
+```
+
+That is two reviewers, NVIDIA and Qwen, and the first has a backup. **A backup steps in only when the model before it gives no answer**: over its limit, down or too slow. A "fail" or an invalid reply is final. A backup must be the same model family, so it never changes how many families reviewed, and the ledger records each model that was tried. If no model answers, the gate stays closed and the review is due again after 90 seconds, 15 minutes, 2 hours and 12 hours; it runs when the jobs route is next called.
+
+The free plans are small (checked 2026-12-30). OpenRouter allows 50 free requests a day over all its models, so its backup helps in an outage but not once the day's requests are used. Groq allows 100 requests a day, and 8,000 tokens a minute for this model, so a large pull request can't be reviewed there. OpenRouter requests refuse to pay. Keep the Groq account on its free plan, because a paid one would be billed.
+
+**Pull request diffs then leave your AWS account.** NVIDIA's free models may keep prompts and train on them, so with any hosted model configured the app reviews **public repositories only** and records an error for private ones. Code goes only to the models you list, and changing the list makes every earlier pass stale.
 
 For local development put them in `.env.local` (git-ignored) and restart `npm run dev`. For Amplify, `scripts/t004/push-secrets.sh` stores them as secrets on the `preview` environment.
 
@@ -162,7 +172,7 @@ Commit this file to the **base branch** of the repository you protect. Every key
 version: 1
 # GitHub Actions check names that must pass. Replaces LIMPID_TRUSTED_CHECKS for this repository.
 required_ci_checks: [test, lint]
-# Who writes the code: human, anthropic, amazon-nova, openai, mistral, deepseek, qwen, moonshot, meta-llama, google or xai.
+# Who writes the code: human, anthropic, amazon-nova, openai, mistral, deepseek, qwen, moonshot, meta-llama, google, xai, zai or nvidia.
 # That family's reviews don't count. Without it, a gate with model reviews stays pending.
 author: anthropic
 model_reviews:

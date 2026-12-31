@@ -9,7 +9,6 @@ Owners follow the table in `AGENTS.md`. Exit checks come from the plan's schedul
 - [ ] T-013 · Sign-in, install flow and `.limpid.yml` policy loading · Claude (backend), Gemini (screens) · since 2026-12-27 · Merged: policy loading (#32), follow-ups (#33), sign-off backend (#35). Screens (#37), GitHub sign-in (#38). Follow-ups #39–#41, #43, #44 and #47. Deployed to preview; sign-in works there. Left: a full sign-off on preview, which needs two passing live reviews. Exit: a friend installs it on their repo without help; record the install time for the article.
 - [ ] T-023 · Verify preview security, scheduled drain, failed delivery recovery and release evidence · Claude · Code merged in #31, #42 and #45 (hourly, because Amplify Basic pauses a backend after 100 BCU-hours a month) and deployed to preview. Left: set `LIMPID_DRAIN_SECRET` and `LIMPID_APP_URL`, and check it live. Wait until live reviews work: turning it on re-checks demos #5–#7.
 
-- [ ] T-027 · Weak-crypto gate rule: MD5, SHA-1, hard-coded keys block the merge; RSA, ECC/DH warn by default · `src/lib/scanner/weak-crypto.ts`, `src/lib/gate/`, `src/lib/review/scan-evidence.ts` · Claude · since 2026-12-29 · Jira LAW-25. PR open for review; touches Gemini's scanner and the shared contracts. Target merge before the Jan 9 freeze.
 
 ## Blocked
 
@@ -17,13 +16,14 @@ Owners follow the table in `AGENTS.md`. Exit checks come from the plan's schedul
 
 ## Todo
 
-- [ ] T-026 · Reviews through OpenRouter when Bedrock refuses the account · Claude · `.ai/specs/T-026/spec.md` · Merged in #48 and deployed; the key is set on preview. Chintan decided on 2026-12-29 to use free models only, so preview still names the Bedrock pair. Left: test the free models, add routes for the two chosen, then one live check.
+- [ ] T-026 · Free hosted reviewers with backups when Bedrock refuses the account · Claude · `.ai/specs/T-026/spec.md` · #48 merged; #51 replaces its routes with Nemotron (OpenRouter) and Qwen (Groq). Left: test Nemotron with numbered lines and its backup after OpenRouter's limit resets, review, merge, set both keys on preview, then one live check.
 
 - [ ] T-028 · Skip model reviews of a change a scan already blocks · Claude · `.ai/specs/T-028/spec.md` · Off by default. Left: Gemini review, merge.
 - [ ] T-014 · Video and article · `docs/notes/` · Gemini drafts, Claude fact-checks, Chintan records and publishes · Fill every TODO with measured numbers. Measured so far (T-004, two smoke runs): the gate was first observed pending 3.9 s and 4.8 s after GitHub acknowledged the update; ledger and sign-off invalidation not yet measured.
 
 ## Done
 
+- [x] T-027 · Weak-crypto gate rule: MD5, SHA-1 and hard-coded keys block; RSA and elliptic-curve warn by default · #49 · Merged 2026-12-29, not deployed yet; goes to preview with T-026
 - [x] T-025 · Retry in minutes when only running reviews hold the review budget · Claude · #29
 - [x] T-024 · Demo v4 on the dashboard · #28
 - [x] T-012 · Per-visitor replay · #26

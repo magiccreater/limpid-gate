@@ -218,7 +218,7 @@ export interface ApiPull {
   number: number;
   state: "open" | "closed";
   head: { sha: string; repo: { id: number; full_name: string } | null };
-  base: { sha: string; ref: string; repo: { id: number; full_name: string } };
+  base: { sha: string; ref: string; repo: { id: number; full_name: string; private?: boolean } };
 }
 
 /** The PR as GitHub reports it now (not as a webhook snapshot). */
