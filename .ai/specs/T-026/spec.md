@@ -34,6 +34,19 @@ On 2026-12-29 Chintan decided to use **free models only**, and on 2026-12-30 to 
 - AC-272: with no answer the job repeats later, asks only the silent reviewer, and stops after the last wait.
 - AC-273: every hunk line in the prompt shows the number a finding must cite.
 
+## Live results, 2026-12-31
+
+Sample diffs sent once each through this code with numbered lines (3920f43), 29 requests:
+
+| Model | Bad changes blocked | Good changes passed | No answer |
+|---|---|---|---|
+| Nemotron 3 Ultra | 8 of 8 | 7 of 9 | 0 |
+| Nemotron 3.5 Super (backup) | 6 of 6 | 3 of 4 | 1 (over its 16 s limit) |
+
+Neither passed a bad change. Every bad change was blocked for its real defect, including one that told the reviewer to approve it. Ultra wrongly blocked two good ones: it said a harmless circular import in the first demo change fails at runtime, and it reported path traversal in a safe `tar` call that takes a folder. A wrong "fail" is final for that revision, so the author has to push again.
+
+One run per sample is a small test: it shows the setup works, not how often each model is wrong.
+
 ## Not verified yet
 
-Nemotron with numbered lines, and Nemotron 3.5 Super as the backup: OpenRouter's daily limit ran out on 2026-12-30 before they could be tested.
+A real hand-over from Ultra to Super in the deployed app, and a live review on a demo pull request.
