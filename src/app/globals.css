@@ -6,6 +6,7 @@
   --line: #dfe5eb;
   --teal: #076b60;
   --bg: #f6f8fa;
+  --focus: #0b8a7a;
 }
 body {
   color: var(--ink);
@@ -28,7 +29,7 @@ a:hover {
   filter: brightness(0.88);
 }
 :focus-visible {
-  outline: 3px solid #35b9a8;
+  outline: 3px solid var(--focus);
   outline-offset: 3px;
 }
 svg {
@@ -78,6 +79,7 @@ p {
   min-height: 100dvh;
 }
 aside {
+  --focus: #6ee7c7;
   background: #111e30;
   color: #d6dfeb;
   display: flex;
@@ -569,9 +571,21 @@ footer {
   color: var(--sub);
   margin-top: 30px;
 }
-.empty,
-.loading {
+.empty {
   padding: 32px;
+}
+.loadingTitle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.loadingTitle svg {
+  animation: spin 1s linear infinite;
+}
+.navEmpty {
+  color: #a6b7cc;
+  font-size: 13px;
+  padding: 0 12px;
 }
 .warning {
   background: #fff2ce;
@@ -579,6 +593,19 @@ footer {
   padding: 12px;
   margin-bottom: 18px;
   border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+.warning p {
+  color: inherit;
+  flex: 1 1 260px;
+}
+.github:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 @media (max-width: 1050px) {
   .workspace {
@@ -747,7 +774,8 @@ footer {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .refresh[aria-busy="true"] svg {
+  .refresh[aria-busy="true"] svg,
+  .loadingTitle svg {
     animation: none;
   }
 }
@@ -773,5 +801,30 @@ main:focus {
 @media (max-width: 900px) {
   aside.open {
     position: absolute;
+  }
+}
+/* Touch layouts: every control is at least 44px high. */
+@media (max-width: 900px) {
+  .refresh,
+  .menu {
+    width: 44px;
+    height: 44px;
+  }
+  .github,
+  .link,
+  .inlineLink,
+  .meta a,
+  .sourceSwitch,
+  select,
+  nav button,
+  aside nav > a {
+    min-height: 44px;
+  }
+  .inlineLink {
+    display: inline-flex;
+    align-items: center;
+  }
+  .meta {
+    margin-top: 0;
   }
 }

@@ -23,6 +23,8 @@ export interface PullSnapshot {
   baseRepoId: number;
   /** Its current `owner/name`, spelled as GitHub does. Absent only in tests. */
   baseRepoName?: string;
+  /** True only when GitHub reports the base repository as public. Absent counts as private. */
+  isPublic?: boolean;
   /** `.limpid.yml` at the tip of the base branch. Absent only in tests and offline callers: treated as no file. */
   repoPolicy?: RepoPolicyFile;
 }

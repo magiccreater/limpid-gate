@@ -7,6 +7,7 @@ import { AuthBar } from "./auth-bar";
 import {
   recorded as samples,
   gateStages,
+  reviewSummary,
   base,
   repository,
   total,
@@ -110,6 +111,8 @@ function Gate({ pull, requiredFamilies }: { pull: Pull; requiredFamilies?: numbe
   );
 }
 
+const makers = [["Nova Pro", "Amazon"], ["Qwen", "Qwen"], ["Nemotron", "NVIDIA"]];
+
 function Reviews({ checks }: { checks: Check[] }) {
   const votes = checks.filter((c) => !c.stale && c.kind === "model_review");
   return (
@@ -123,16 +126,11 @@ function Reviews({ checks }: { checks: Check[] }) {
             </span>
             <div>
               <h3>{c.name}</h3>
-              <small>{c.name.startsWith("Nova Pro") ? "Amazon" : c.name.startsWith("Qwen3 Coder") ? "Qwen" : "Reviewer"}</small>
+              <small>{makers.find(([name]) => c.name.startsWith(name))?.[1] ?? "Reviewer"}</small>
             </div>
             <Badge status={c.status} />
           </div>
-          <p>
-            {c.detail ??
-              (c.blocks
-                ? plural(c.blocks, "blocking finding") + " reported for this revision."
-                : "No blocking findings recorded for this attempt.")}
-          </p>
+          <p>{reviewSummary(c)}</p>
           <div className="foot">
             <span>{plural(c.blocks, "blocker")}</span>
             <code>{usd(c.micros)}</code>
@@ -145,8 +143,8 @@ function Reviews({ checks }: { checks: Check[] }) {
 
 function Evidence({ pull, all = false }: { pull: Pull; all?: boolean }) {
   const [filter, setFilter] = useState("All attempts");
-  const rows = (all ? pull.revisions : pull.revisions.slice(0, 1))
-    .flatMap((r) => r.checks)
+  const checks = (all ? pull.revisions : pull.revisions.slice(0, 1)).flatMap((r) => r.checks);
+  const rows = checks
     .filter((c) => filter === "All attempts" || (filter === "Current" ? !c.stale : c.stale));
   return (
     <section>
@@ -189,7 +187,9 @@ function Evidence({ pull, all = false }: { pull: Pull; all?: boolean }) {
             ))}
           </tbody>
         </table>
-        {!rows.length && <p className="empty">No matching evidence.</p>}
+        {!rows.length && <p className="empty">
+            {checks.length ? "No matching evidence." : "No evidence recorded yet. The gate stays closed until checks report."}
+          </p>}
       </div>
     </section>
   );
@@ -230,6 +230,7 @@ function Timeline({ pull, recorded }: { pull: Pull; recorded: boolean }) {
           <small>
             {time(r.time)} · {r.signed ? "Signed" : r.signed === null ? "Sign-off not recorded" : "No sign-off"}
           </small>
+          {!r.checks.length && <p>No checks recorded for this revision yet.</p>}
           {[...r.checks]
             .sort((a, b) => (a.time ?? "").localeCompare(b.time ?? ""))
             .map((c, j) => (
@@ -266,6 +267,7 @@ function Costs({ pulls }: { pulls: Pull[] }) {
             <code>{usd(total(r.checks))}</code>
           </div>
           <meter min={0} max={sum || 1} value={total(r.checks)} aria-label={"PR " + r.pr + " cost in microdollars"} />
+          {!r.checks.length && <p>No model reviews recorded yet.</p>}
           {r.checks.map((c, i) => (
             <div key={i} className="row">
               <span>
@@ -330,6 +332,7 @@ export function DashboardView({ data }: { data: Dashboard }) {
         </nav>
         <nav aria-label="Pull requests">
           <small>Recent pull requests</small>
+          {!pulls.length && <p className="navEmpty">None recorded yet</p>}
           {pulls.map((p) => (
             <button
               key={p.number}
@@ -416,9 +419,16 @@ export function DashboardView({ data }: { data: Dashboard }) {
                 </button>
               )}
               {data.source === "unavailable" && (
-                <p role="status" className="warning">
-                  Ledger unavailable. Showing the recorded demo.
-                </p>
+                <div role="status" className="warning">
+                  <p>
+                    <strong>Ledger unavailable. Showing the recorded demo.</strong> These results are from 14 Dec 2026,
+                    not the current state. The database sleeps when idle, so try again in a few seconds.
+                  </p>
+                  <button className="github" disabled={busy} onClick={() => start(() => router.refresh())}>
+                    <Icon name="refresh" size={15} />
+                    {busy ? "Checking…" : "Try again"}
+                  </button>
+                </div>
               )}
               {!pull ? (
                 <div className="panel empty">

@@ -150,8 +150,9 @@ function label(e: EvidenceRow) {
   if (e.kind === "model_review") {
     if (e.model_id === "apac.amazon.nova-pro-v1:0") return "Nova Pro";
     if (e.model_id === "qwen.qwen3-coder-480b-a35b-v1:0") return "Qwen3 Coder";
-    if (e.model_id === "openrouter/amazon/nova-pro-v1") return "Nova Pro (OpenRouter)";
-    if (e.model_id === "openrouter/qwen/qwen3-coder") return "Qwen3 Coder (OpenRouter)";
+    if (e.model_id === "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free") return "Nemotron 3 Ultra (OpenRouter)";
+    if (e.model_id === "openrouter/nvidia/nemotron-3.5-super-vl:free") return "Nemotron 3.5 Super (OpenRouter)";
+    if (e.model_id === "groq/qwen/qwen3.8-27b") return "Qwen 3.8 27B (Groq)";
     return "Model review";
   }
   if (e.kind === "ci_check") return e.producer_app_id === 15368 ? "GitHub Actions" : "CI check";
@@ -190,6 +191,16 @@ export function stageStatus(checks: Check[]): Status {
   if (checks.some((c) => c.status === "fail" || c.status === "error" || c.blocks > 0)) return "fail";
   if (checks.some((c) => c.status === "running")) return "running";
   return checks.length > 0 && checks.every((c) => c.status === "pass") ? "pass" : "pending";
+}
+
+/** Text for a model review card. Only a finished, passing review may say that nothing was found. */
+export function reviewSummary(check: Check): string {
+  if (check.detail) return check.detail;
+  if (check.blocks) return `${check.blocks} blocking finding${check.blocks === 1 ? "" : "s"} reported for this revision.`;
+  if (check.status === "error") return "This review did not complete, so it counts as a failure.";
+  if (check.status === "fail") return "This review failed without recording a blocking finding.";
+  if (check.status !== "pass") return "This review has not finished, so it does not count yet.";
+  return "No blocking findings recorded for this attempt.";
 }
 
 export function gateStages(rev: Revision, requiredFamilies = 2) {

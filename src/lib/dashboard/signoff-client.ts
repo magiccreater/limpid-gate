@@ -20,6 +20,11 @@ export type SignoffSubmitResult =
   | { kind: "bad_request"; message: string }
   | { kind: "unavailable"; message: string };
 
+/** Same rule as the sign-off API, so an address that can never work gets the not-found page. */
+export function isPullNumber(value: string): boolean {
+  return /^[1-9]\d{0,8}$/.test(value);
+}
+
 export function signoffUrl(owner: string, repo: string, number: string): string {
   return `/api/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls/${encodeURIComponent(number)}/signoff`;
 }

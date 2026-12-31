@@ -62,12 +62,21 @@ const FAMILY_RULES: readonly FamilyRule[] = [
     family: "xai",
     matches: (provider, model) => provider === "xai" && model.length > 0,
   },
+  {
+    family: "zai",
+    matches: (provider, model) => provider === "zai" && model.length > 0,
+  },
+  {
+    family: "nvidia",
+    matches: (provider, model) => provider === "nvidia" && model.length > 0,
+  },
 ];
 
-/** OpenRouter reviewer IDs (T-026), listed one by one: any other `openrouter/` ID has no family. */
-const OPENROUTER_FAMILIES: ReadonlyMap<string, ModelFamily> = new Map([
-  ["openrouter/amazon/nova-pro-v1", "amazon-nova"],
-  ["openrouter/qwen/qwen3-coder", "qwen"],
+/** Hosted reviewer IDs (T-026), listed one by one: any other ID with a slash has no family. */
+const HOSTED_FAMILIES: ReadonlyMap<string, ModelFamily> = new Map([
+  ["openrouter/nvidia/nemotron-3-ultra-550b-a55b:free", "nvidia"],
+  ["openrouter/nvidia/nemotron-3.5-super-vl:free", "nvidia"],
+  ["groq/qwen/qwen3.8-27b", "qwen"],
 ]);
 
 /**
@@ -94,7 +103,7 @@ export const modelFamilyOf: ModelFamilyOf = (bedrockModelId: string): ModelFamil
     return null;
   }
 
-  if (normalized.startsWith("openrouter/")) return OPENROUTER_FAMILIES.get(normalized) ?? null;
+  if (normalized.includes("/")) return HOSTED_FAMILIES.get(normalized) ?? null;
 
   for (const prefix of CROSS_REGION_PREFIXES) {
     if (normalized.startsWith(prefix)) {

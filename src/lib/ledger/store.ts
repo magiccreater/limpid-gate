@@ -122,6 +122,8 @@ export interface GateLedger {
   finishAttempt(evidenceId: number, result: AttemptResult): Promise<"recorded" | "final">;
   /** Evidence, sign-off and version in one read. Model families come from the server-side registry, never from the row. */
   snapshot(revisionId: number): Promise<RevisionSnapshot>;
+  /** The model-review attempts whose reply was invalid. Unlike a reviewer that never answered, those aren't asked again. */
+  invalidReviews(revisionId: number): Promise<{ source: string; attemptNum: number }[]>;
   /** Appends the decision evaluated from the snapshot at `version`, unless it's stale or unchanged. */
   recordDecision(revisionId: number, version: number, result: GateResult): Promise<DecisionWrite>;
 }
@@ -221,7 +223,13 @@ interface MemJob extends PrRef {
   finishedAt: Date | null;
 }
 
+/** Marks a finding the server wrote for an invalid reply. Never a title: models write those, but can't add a field (parse.ts). */
+export const INVALID_REPLY = { invalidReply: true } as const;
+
+const isInvalidReview = (findings: unknown) => Array.isArray(findings) && findings.some((f) => (f as { invalidReply?: unknown } | null)?.invalidReply === true);
+
 interface MemEvidence {
+  findings?: unknown;
   id: number;
   revisionId: number;
   kind: EvidenceKind;
@@ -340,8 +348,15 @@ export class MemoryLedgerStore implements LedgerStore {
     if (FINAL.includes(e.status)) return "final" as const;
     e.status = result.status;
     e.blockingCount = result.blockingCount;
+    e.findings = result.findings;
     this.bump(e.revisionId);
     return "recorded" as const;
+  }
+
+  async invalidReviews(revisionId: number) {
+    return this.evidence
+      .filter((e) => e.revisionId === revisionId && e.kind === "model_review" && e.status === "error" && isInvalidReview(e.findings))
+      .map(({ source, attemptNum }) => ({ source, attemptNum }));
   }
 
   async currentRevision(githubInstallationId: number, githubRepoId: number, prNumber: number): Promise<CurrentRevision | null> {
@@ -821,6 +836,14 @@ export class PostgresLedgerStore implements LedgerStore {
     });
     check(error, "finish attempt");
     return data as "recorded" | "final";
+  }
+
+  async invalidReviews(revisionId: number) {
+    const { data, error } = await this.db.from("evidence").select("source, attempt_num, findings").eq("revision_id", revisionId).eq("kind", "model_review").eq("status", "error");
+    check(error, "read invalid reviews");
+    return (data as { source: string; attempt_num: number; findings: unknown }[])
+      .filter((e) => isInvalidReview(e.findings))
+      .map((e) => ({ source: e.source, attemptNum: Number(e.attempt_num) }));
   }
 
   async snapshot(revisionId: number): Promise<RevisionSnapshot> {

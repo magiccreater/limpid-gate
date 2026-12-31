@@ -7,7 +7,7 @@
 import { randomBytes, randomInt } from "node:crypto";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createClient } from "@aws-amplifygen3/backend-client-js";
-import { PostgresLedgerStore } from "./store";
+import { INVALID_REPLY, PostgresLedgerStore } from "./store";
 
 const RUN = process.env.LIMPID_DB_TESTS === "1";
 const URL_ = process.env.LIMPID_BACKEND_URL ?? "";
@@ -53,6 +53,15 @@ describe.skipIf(!RUN)("T-008b review queue and budget (local stack)", () => {
       ["limpid_settle_review_spend", { p_installation: 1, p_day: "2026-12-14", p_reserved: 0, p_actual: 0 }],
     ];
     for (const [fn, args] of calls) expect(`${fn}: ${(await anon.rpc(fn, args)).error?.code}`).toBe(`${fn}: 42501`);
+  });
+
+  it("test_ac_272: an invalid reply is told apart from a reviewer that never answered", async () => {
+    const r = await revision();
+    for (const [source, title] of [["nvidia", "Review error"], ["qwen", "Review error"]]) {
+      const { evidenceId } = await store.startAttempt(r.revisionId, "model_review", source, `test/${source}`);
+      await store.finishAttempt(evidenceId, { status: "error", blockingCount: 1, findings: [{ severity: "high", file: null, line: null, title, detail: "d", blocking: true, ...(source === "qwen" ? INVALID_REPLY : {}) }] });
+    }
+    expect(await store.invalidReviews(r.revisionId)).toEqual([{ source: "qwen", attemptNum: 1 }]);
   });
 
   it("test_ac_112: one review job per revision; a lease keeps it with one runner, and only the holder records", async () => {
