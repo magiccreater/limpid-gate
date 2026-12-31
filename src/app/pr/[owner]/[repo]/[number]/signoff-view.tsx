@@ -84,10 +84,10 @@ const MAX_POLLS = 30;
 export function Steps({ steps }: { steps: readonly GateStep[] }) {
   return (
     <ol className={styles.steps} aria-label="Checks">
-      {steps.map((step) => {
+      {steps.map((step, i) => {
         const copy = STEP_COPY[step.status];
         return (
-          <li key={`${step.kind}-${step.name}`} className={styles.step}>
+          <li key={`${step.kind}-${step.name}-${i}`} className={styles.step}>
             <span className={styles.stateBadge} data-tone={copy.tone}>
               <Icon name={copy.icon} size={13} />
               {copy.label}
@@ -117,6 +117,7 @@ export function SignoffScreen({ owner, repo, number }: SignoffClientProps) {
   const [banner, setBanner] = useState<Banner | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
+  const [pollingStopped, setPollingStopped] = useState(false);
   const loadGuardRef = useRef<SignoffLoadGuard | null>(null);
   const getGuard = useCallback(() => {
     if (!loadGuardRef.current) loadGuardRef.current = new SignoffLoadGuard();
@@ -126,6 +127,7 @@ export function SignoffScreen({ owner, repo, number }: SignoffClientProps) {
   const fetchStatus = useCallback(async (clearBanner = true) => {
     const token = getGuard().start();
     setScreen({ kind: "loading" });
+    setPollingStopped(false);
     if (clearBanner) setBanner(null);
     const result = await loadSignoff(owner, repo, number, fetch, token.signal);
     if (token.isCurrent()) setScreen(result);
@@ -149,6 +151,8 @@ export function SignoffScreen({ owner, repo, number }: SignoffClientProps) {
     if (!waiting) return;
     const guard = getGuard();
     let polls = 0;
+    let left = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const look = async () => {
       if (document.visibilityState !== "visible") return;
       const token = guard.start();
@@ -157,10 +161,20 @@ export function SignoffScreen({ owner, repo, number }: SignoffClientProps) {
       if (token.isCurrent() && result.kind !== "unavailable") setScreen(result);
     };
     const onReturn = () => void look();
-    const timer = running ? setInterval(() => (++polls > MAX_POLLS ? clearInterval(timer) : void look()), POLL_MS) : undefined;
+    // The next wait starts after the last answer, so a slow answer is never cut off by the next look.
+    const wait = () => {
+      timer = setTimeout(async () => {
+        await look();
+        if (left) return;
+        if (++polls < MAX_POLLS) wait();
+        else setPollingStopped(true);
+      }, POLL_MS);
+    };
+    if (running) wait();
     document.addEventListener("visibilitychange", onReturn);
     return () => {
-      clearInterval(timer);
+      left = true;
+      clearTimeout(timer);
       document.removeEventListener("visibilitychange", onReturn);
     };
   }, [waiting, running, getGuard, owner, repo, number]);
@@ -370,7 +384,10 @@ export function SignoffScreen({ owner, repo, number }: SignoffClientProps) {
                 </span>
               </div>
               <h2>{blocked?.title ?? STATE_COPY[screen.view.state].title}</h2>
-              <p role="status">{blocked?.text ?? STATE_COPY[screen.view.state].subtitle}</p>
+              <p role="status">
+                {blocked?.text ?? STATE_COPY[screen.view.state].subtitle}
+                {running && (pollingStopped ? " Choose Refresh status to check again." : " This page updates by itself.")}
+              </p>
 
               {steps.length > 0 && <Steps steps={steps} />}
 

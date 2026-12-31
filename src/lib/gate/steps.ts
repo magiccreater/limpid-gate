@@ -23,6 +23,8 @@ const FAMILY_NAME: Partial<Record<ModelFamily, string>> = {
   moonshot: "Moonshot", "meta-llama": "Meta Llama", google: "Google", xai: "xAI", zai: "Z.ai", nvidia: "NVIDIA",
 };
 const reviewName = (family: string) => `AI review: ${FAMILY_NAME[family as ModelFamily] ?? family}`;
+/** A queued review job starts with a webhook or the scheduled run; opening the page doesn't start it. */
+const QUEUED = "Not started yet. It starts at the next push, CI run or scheduled check.";
 const problems = (n: number) => `${n} blocking problem${n === 1 ? "" : "s"}`;
 const passed = (e: Evidence) => e.status === "pass" && e.blockingCount === 0;
 const unfinished = (e: Evidence) => e.status === "pending" || e.status === "running";
@@ -42,7 +44,7 @@ export function gateSteps({ policy, evidence, signedOff }: { policy: GatePolicy;
 
   const scans = scanStep(policy, [...latest.values()]);
   if (scans) steps.push(scans);
-  steps.push(...reviewSteps(policy, [...latest.values()].filter((e) => e.kind === "model_review")));
+  steps.push(...reviewSteps(policy, [...latest.values()].filter((e) => e.kind === "model_review"), scans?.status === "failed"));
 
   if (policy.humanSignoff) {
     const ready = steps.every((s) => s.status === "passed");
@@ -75,11 +77,11 @@ function scanStep(policy: GatePolicy, latest: Evidence[]): GateStep | null {
     return step("failed", `${what.join(" ")} Fix it and push a new commit.`);
   }
   if (blocking.some((s) => s.found.some(unfinished))) return step("running", "Scanning the change.");
-  if (blocking.some((s) => s.found.length === 0)) return step("waiting", "Not started yet. It starts at the next push or CI run.");
+  if (blocking.some((s) => s.found.length === 0)) return step("waiting", QUEUED);
   return step("passed", "Nothing found that blocks this change.");
 }
 
-function reviewSteps(policy: GatePolicy, found: Evidence[]): GateStep[] {
+function reviewSteps(policy: GatePolicy, found: Evidence[], scanFailed: boolean): GateStep[] {
   const independent = policy.authorFamily !== undefined;
   const minimum = independent ? Math.max(2, policy.minModelFamilies) : policy.minModelFamilies;
   if (minimum <= 0) return [];
@@ -106,11 +108,13 @@ function reviewSteps(policy: GatePolicy, found: Evidence[]): GateStep[] {
       approved.add(family);
       add(name, "passed", "Approved this revision.");
     } else if (unfinished(e)) add(name, "running", "Reviewing the change.");
-    else if (e.status === "error") add(name, "failed", "Gave no usable answer, so it can't count. Check the repository's AI keys, or push a commit to try again.");
+    else if (e.status === "error") add(name, "failed", "Couldn't finish, so it can't count. It may try again by itself. If it stays like this, check the repository's AI keys, or push a new commit.");
     else add(name, "failed", e.blockingCount > 0 ? `Reported ${problems(e.blockingCount)}. Fix it and push a new commit.` : "Didn't approve this revision. Push a new commit for a fresh review.");
   }
-  // Once enough families have approved, the gate no longer waits for the others.
-  if (approved.size < minimum) for (const family of configured) if (!seen.has(family)) add(reviewName(family), "waiting", "Not started yet. It starts at the next push or CI run.");
+  // Once enough families have approved, the gate no longer waits for the others. After a failure, or without the
+  // setup it needs, a review that hasn't run may never run on this revision, so don't promise that it will.
+  const held = scanFailed || steps.some((s) => s.status === "failed" || s.status === "action");
+  if (approved.size < minimum) for (const family of configured) if (!seen.has(family)) add(reviewName(family), "waiting", held ? "Hasn't run. Fix what is blocking above first." : QUEUED);
   if (approved.size < minimum && steps.every((s) => s.status === "passed")) {
     add("AI reviews", "waiting", `${approved.size} of the ${minimum} AI families needed have approved this revision.`);
   }
@@ -127,6 +131,6 @@ export function blockedBy(steps: readonly GateStep[]): { title: string; text: st
   const action = names("action");
   if (action.length > 0) return { title: "Something needs you", text: `Waiting on: ${action.join(", ")}. See what to do below.` };
   const running = names("running");
-  if (running.length > 0) return { title: "Checks are running", text: `Still running: ${running.join(", ")}. This page updates by itself.` };
+  if (running.length > 0) return { title: "Checks are running", text: `Still running: ${running.join(", ")}.` };
   return { title: "Waiting for checks to start", text: `Not started: ${names("waiting").join(", ")}.` };
 }

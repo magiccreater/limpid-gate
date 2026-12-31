@@ -36,6 +36,18 @@ describe("gate steps", () => {
     expect(blockedBy(steps([ci]))!.title).toBe("Waiting for checks to start");
   });
 
+  it("doesn't promise a review that a failure or missing setup may have stopped", () => {
+    const qwenNote = (list: ReturnType<typeof steps>) => list.find((s) => s.name === "AI review: Qwen")!.note;
+    expect(qwenNote(steps([ci, secret, weak]))).toContain("starts at the next push");
+    const held = [
+      steps([ci, { ...secret, blockingCount: 1 }, weak]), // the server may skip reviews of a change a scan blocks
+      steps([ci, secret, weak], false, { authorFamily: null }), // no known author: no review runs
+      steps([ci, secret, weak], false, { authorFamily: "amazon-nova" }), // too few independent families
+      steps([ci, secret, weak, { ...nova, status: "fail" }]),
+    ];
+    for (const list of held) expect(qwenNote(list)).toBe("Hasn't run. Fix what is blocking above first.");
+  });
+
   it("opens the sign-off only when everything else passed", () => {
     expect(steps([ci, secret, weak, nova, qwen]).at(-1)).toMatchObject({ kind: "signoff", status: "action" });
     expect(steps([ci, secret, weak, nova, qwen], true).at(-1)).toMatchObject({ status: "passed" });
