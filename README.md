@@ -40,7 +40,7 @@ Checked on 2026-12-31. **Proven live**: seen working on GitHub or the preview ap
 
 | # | Rule | Tested in |
 |---|---|---|
-| 1 | A browser can't write evidence or gate decisions | Local database only |
+| 1 | A browser can't write evidence or gate decisions | CI |
 | 2 | A push after green makes all evidence stale | CI |
 | 3 | A failed re-run after a pass turns the gate red | CI |
 | 4 | A late result from an older attempt never turns it green | CI |
@@ -126,7 +126,7 @@ npm test
 npm run build
 ```
 
-CI runs the same commands on every pull request (`.github/workflows/ci.yml`).
+CI runs the same commands on every pull request, plus the database tests (`scripts/db-tests.sh`) against a local Postgres (`.github/workflows/ci.yml`).
 
 ### 3. Get an HTTPS webhook URL
 
