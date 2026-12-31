@@ -23,3 +23,34 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+  # The database tests, against the real migrations, on the same local stack we develop on.
+  # No AWS account and no secrets: the stack is a public image that the CLI checks and pulls without a login.
+  database:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      AWS_CLI_VERSION: "2.43.5"
+      # Taken from the download after checking AWS's PGP signature on it. Change both together.
+      AWS_CLI_SHA256: "79708dd15abac523dbc878ee4354169651b35c3b7590794402ce9bfe01117606"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - name: Install the AWS CLI
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -sSf --retry 3 -o awscliv2.zip "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-$AWS_CLI_VERSION.zip"
+          echo "$AWS_CLI_SHA256  awscliv2.zip" | sha256sum --check
+          unzip -q awscliv2.zip
+          ./aws/install -i "$RUNNER_TEMP/aws-cli" -b "$RUNNER_TEMP/aws-bin"
+          echo "$RUNNER_TEMP/aws-bin" >> "$GITHUB_PATH"
+      # The stack's image can't be pinned: the CLI runs an older release only with AWS credentials.
+      # It runs AWS's current release once its signature verifies, and the log names the version and digest.
+      - name: Run every database test
+        run: scripts/db-tests.sh

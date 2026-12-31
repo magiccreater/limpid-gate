@@ -23,14 +23,14 @@
 11. The same webhook delivered twice is processed only once.
 12. The public "try it" mode can't write check runs and stops at the budget cap.
 
-### Where each one is proved (2026-12-27)
+### Where each one is proved (2026-12-31)
 
-"CI" means it runs on every pull request. "Local stack" means it needs `aws amplifygen3 local run`, so CI skips it.
+Unless a row says otherwise, everything here runs on every pull request. "CI" is the `verify` job. "CI, database" is the `database` job, which starts the local Amplify stack with the real migrations and runs `scripts/db-tests.sh`.
 
 | # | Proof | Runs in |
 |---|---|---|
-| 1 | `src/lib/ledger/ledger.integration.test.ts` test_ac_001, test_ac_002 | Local stack |
-| 2 | `src/lib/gate/evaluate.test.ts` test_ac_001; `ledger-decider.test.ts` test_ac_001; `gate.integration.test.ts` test_ac_001_ac_005 | CI; local stack |
+| 1 | `src/lib/ledger/ledger.integration.test.ts` test_ac_001, test_ac_002 | CI, database |
+| 2 | `src/lib/gate/evaluate.test.ts` test_ac_001; `ledger-decider.test.ts` test_ac_001; `gate.integration.test.ts` test_ac_001_ac_005 | CI; CI, database |
 | 3 | `evaluate.test.ts` and `ledger-decider.test.ts` test_ac_002 | CI |
 | 4 | `evaluate.test.ts` and `ledger-decider.test.ts` test_ac_003 | CI |
 | 5 | `evaluate.test.ts` and `ledger-decider.test.ts` test_ac_004 | CI |
@@ -39,12 +39,13 @@
 | 8 | `src/lib/review/review.test.ts` test_ac_001, test_ac_002; `completion.test.ts` | CI |
 | 9 | `review.test.ts` test_ac_004 (both reviewers obey the injection; the scan still blocks) | CI, with fake models |
 | 10 | `policy.test.ts`, `evaluate.test.ts` and `ledger-decider.test.ts` test_ac_005; `repo-policy.test.ts` AC-136, AC-137 (`.limpid.yml`) | CI |
-| 11 | `src/lib/github/webhook-handler.test.ts` test_ac_001; `ledger.integration.test.ts` test_ac_007 | CI; local stack |
+| 11 | `src/lib/github/webhook-handler.test.ts` test_ac_001; `ledger.integration.test.ts` test_ac_007 | CI; CI, database |
 | 12 | `src/lib/dashboard/replay.test.ts` AC-123; `scripts/check-replay.mjs` (run by hand) | CI, partly |
 
 Still open before release:
-- **1:** not in CI.
 - **9:** re-run against live models once Bedrock access is back.
 - **12:** the public mode is a replay that calls no model and writes nothing, so there is no budget to stop at.
 
-Run the database tests: start the stack with `aws amplifygen3 local run`, then `LIMPID_DB_TESTS=1 LIMPID_BACKEND_URL=http://localhost:3001 npx vitest run src/lib/ledger` (the URL is `local.endpoint` in `amplify.local.json`).
+Run the database tests the way CI does: `scripts/db-tests.sh`. It starts this checkout's stack, applies every migration, runs every `*.integration.test.ts`, then stops the stack. It fails if any of those tests is skipped or fails, or if none run. It needs Docker and AWS CLI 2.43.5 or later, and no AWS sign-in.
+
+If the stack is already running, use `LIMPID_DB_TESTS=1 LIMPID_BACKEND_URL=http://localhost:3001 npx vitest run src/lib/ledger` (the URL is `local.endpoint` in `amplify.local.json`). Without `LIMPID_DB_TESTS=1`, `npm test` skips them.
