@@ -92,7 +92,7 @@ export const evaluateGate: EvaluateGate = ({ policy, evidence, signedOff }): Gat
   // CI: every required check must have a latest attempt that passed.
   for (const check of policy.requiredCiChecks) {
     const e = latest.get(streamKey("ci_check", check.name, check.appId));
-    if (!e) waiting.push(`CI check \`${check.name}\` (app ${check.appId}) hasn't reported on this revision yet.`);
+    if (!e) waiting.push(`CI check \`${check.name}\` (app ${check.appId}) hasn't reported on this revision yet. If it already ran, re-run it: runs from before the rules or the base branch changed don't count.`);
     else judge(e, false);
   }
 

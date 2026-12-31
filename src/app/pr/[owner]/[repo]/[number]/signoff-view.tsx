@@ -5,6 +5,7 @@ import Link from "next/link";
 import { AuthBar, startGitHubSignIn } from "../../../../auth-bar";
 import { Brand, Icon } from "../../../../icons";
 import styles from "../../../../screens.module.css";
+import { blockedBy, type GateStep, type StepStatus } from "../../../../../lib/gate/steps";
 import {
   loadSignoff,
   SignoffLoadGuard,
@@ -68,6 +69,40 @@ const STATE_COPY: Record<SignoffState, { badge: string; tone: "pass" | "ready" |
   },
 };
 
+const STEP_COPY: Record<StepStatus, { label: string; tone: "pass" | "ready" | "warn" | "fail" | "idle"; icon: "check" | "cross" | "clock" | "user" }> = {
+  passed: { label: "Passed", tone: "pass", icon: "check" },
+  failed: { label: "Failed", tone: "fail", icon: "cross" },
+  running: { label: "Running", tone: "idle", icon: "clock" },
+  action: { label: "Needs you", tone: "warn", icon: "user" },
+  waiting: { label: "Waiting", tone: "idle", icon: "clock" },
+};
+
+/** While checks run, look again this often, and give up after about 5 minutes. */
+const POLL_MS = 10_000;
+const MAX_POLLS = 30;
+
+export function Steps({ steps }: { steps: readonly GateStep[] }) {
+  return (
+    <ol className={styles.steps} aria-label="Checks">
+      {steps.map((step) => {
+        const copy = STEP_COPY[step.status];
+        return (
+          <li key={`${step.kind}-${step.name}`} className={styles.step}>
+            <span className={styles.stateBadge} data-tone={copy.tone}>
+              <Icon name={copy.icon} size={13} />
+              {copy.label}
+            </span>
+            <div>
+              <strong>{step.name}</strong>
+              <p className={styles.muted}>{step.note}</p>
+            </div>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 function formatUtc(iso: string): string {
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return iso;
@@ -106,6 +141,29 @@ export function SignoffScreen({ owner, repo, number }: SignoffClientProps) {
       guard.cancel();
     };
   }, [getGuard, owner, repo, number]);
+
+  // Checks finish on GitHub, not here: look again while they run, and when the person comes back to this tab.
+  const waiting = screen.kind === "ok" && (screen.view.state === "waiting" || screen.view.state === "updating");
+  const running = screen.kind === "ok" && screen.view.state === "waiting" && !!screen.view.steps?.some((s) => s.status === "running");
+  useEffect(() => {
+    if (!waiting) return;
+    const guard = getGuard();
+    let polls = 0;
+    const look = async () => {
+      if (document.visibilityState !== "visible") return;
+      const token = guard.start();
+      const result = await loadSignoff(owner, repo, number, fetch, token.signal);
+      // A failed look keeps what is on screen; the person can still choose Refresh status.
+      if (token.isCurrent() && result.kind !== "unavailable") setScreen(result);
+    };
+    const onReturn = () => void look();
+    const timer = running ? setInterval(() => (++polls > MAX_POLLS ? clearInterval(timer) : void look()), POLL_MS) : undefined;
+    document.addEventListener("visibilitychange", onReturn);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onReturn);
+    };
+  }, [waiting, running, getGuard, owner, repo, number]);
 
   async function handleGitHubSignIn() {
     setSigningIn(true);
@@ -167,6 +225,9 @@ export function SignoffScreen({ owner, repo, number }: SignoffClientProps) {
         return;
     }
   }
+
+  const steps = (screen.kind === "ok" && screen.view.steps) || [];
+  const blocked = screen.kind === "ok" && screen.view.state === "waiting" ? blockedBy(steps) : null;
 
   return (
     <div className={styles.shell}>
@@ -308,18 +369,20 @@ export function SignoffScreen({ owner, repo, number }: SignoffClientProps) {
                   {STATE_COPY[screen.view.state].badge}
                 </span>
               </div>
-              <h2>{STATE_COPY[screen.view.state].title}</h2>
-              <p>{STATE_COPY[screen.view.state].subtitle}</p>
+              <h2>{blocked?.title ?? STATE_COPY[screen.view.state].title}</h2>
+              <p role="status">{blocked?.text ?? STATE_COPY[screen.view.state].subtitle}</p>
+
+              {steps.length > 0 && <Steps steps={steps} />}
 
               {screen.view.reasons.length > 0 && (
-                <div>
-                  <h3>Reasons</h3>
+                <details open={steps.length === 0}>
+                  <summary>{steps.length === 0 ? "Reasons" : "Exact reasons from the gate"}</summary>
                   <ul className={styles.reasonList}>
                     {screen.view.reasons.map((reason, i) => (
                       <li key={i}>{reason}</li>
                     ))}
                   </ul>
-                </div>
+                </details>
               )}
 
               <div className={styles.actions}>
@@ -333,6 +396,12 @@ export function SignoffScreen({ owner, repo, number }: SignoffClientProps) {
                     <Icon name="check" size={15} />
                     {submitting ? "Signing off…" : "Sign off on this revision"}
                   </button>
+                )}
+                {blocked && (
+                  <a className={styles.secondaryBtn} href={`${prUrl}/checks`} target="_blank" rel="noreferrer">
+                    Open checks on GitHub
+                    <Icon name="external" size={14} />
+                  </a>
                 )}
                 <button
                   type="button"

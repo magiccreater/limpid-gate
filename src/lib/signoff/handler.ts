@@ -14,6 +14,7 @@ import type { LedgerStore, PrRef, SignoffRecord } from "../ledger/store";
 import type { PullSnapshot } from "../gate/reconcile";
 import { revisionPolicy } from "../gate/authorship";
 import { evaluateGate } from "../gate/evaluate";
+import { gateSteps, type GateStep } from "../gate/steps";
 import { invalidPolicyVersion, policyVersion } from "../gate/policy";
 import { gatePolicyFor, type WebhookDeps } from "../github/webhook-handler";
 
@@ -50,6 +51,8 @@ export type SignoffState = "ready" | "signed" | "waiting" | "updating" | "not_re
 export interface SignoffView {
   state: SignoffState;
   reasons: string[];
+  /** Each check and what it needs, once the ledger matches GitHub. */
+  steps?: GateStep[];
   /** Send this back in the POST: it is what the person saw. Null while updating. */
   revisionId: number | null;
   headSha: string;
@@ -168,5 +171,6 @@ async function look(deps: SignoffDeps, repo: SignoffRepo, pull: PullSnapshot, lo
   // Would a sign-off alone make this pass?
   const signed = evaluateGate({ policy, evidence: snap.evidence, signedOff: true });
   const state: SignoffState = signed.decision !== "pass" ? "waiting" : snap.signedOff ? "signed" : "ready";
-  return { view: { ...seen, state, reasons: signed.decision === "pass" ? [] : signed.reasons }, version: snap.version, ref, behind: null };
+  const steps = gateSteps({ policy, evidence: snap.evidence, signedOff: snap.signedOff });
+  return { view: { ...seen, state, steps, reasons: signed.decision === "pass" ? [] : signed.reasons }, version: snap.version, ref, behind: null };
 }
