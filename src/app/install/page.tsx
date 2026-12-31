@@ -84,6 +84,23 @@ export default function InstallPage() {
               <span className={styles.stepNum} aria-hidden="true">
                 2
               </span>
+              <h2>Add your own AI keys</h2>
+            </div>
+            <p>
+              The AI reviews run on your own OpenRouter and Groq accounts, with free models only. As an admin of the
+              repository, open <code>/settings/&#123;owner&#125;/&#123;repo&#125;</code> on this site, sign in with GitHub
+              and save the keys it lists. Without them the AI reviews don&apos;t run and the gate stays closed.
+            </p>
+            <p className={styles.muted}>
+              These services may keep the code they are sent, so only public repositories are reviewed.
+            </p>
+          </li>
+
+          <li className={styles.stepCard}>
+            <div className={styles.stepTitle}>
+              <span className={styles.stepNum} aria-hidden="true">
+                3
+              </span>
               <h2>Add .limpid.yml to your base branch</h2>
             </div>
             <p>
@@ -99,7 +116,7 @@ export default function InstallPage() {
           <li className={styles.stepCard}>
             <div className={styles.stepTitle}>
               <span className={styles.stepNum} aria-hidden="true">
-                3
+                4
               </span>
               <h2>Require the limpid/gate check</h2>
             </div>

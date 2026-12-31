@@ -25,7 +25,8 @@ Checked on 2026-12-31. **Proven live**: seen working on GitHub or the preview ap
 | GitHub refuses the merge while `limpid/gate` is pending | Proven live on 2026-12-10, before the ledger was added: HTTP 405 in two runs on [limpid-gate-demo](https://github.com/magiccreater/limpid-gate-demo), with the gate first seen pending 3.9 s and 4.8 s after a push ([records](docs/proofs/)) |
 | Signed webhooks, pinned CI checks, Postgres ledger, secret scan | Proven live on the demo pull requests |
 | Two Bedrock reviewers from different families | Ran live on 2026-12-14. **AWS has refused every Bedrock call from our account since 2026-12-19**, so no live review has completed since then, and pull requests that need reviews stay blocked |
-| The same reviewers through OpenRouter (opt-in) | On preview but not switched on. No live review yet |
+| Free hosted reviewers with backups: NVIDIA through OpenRouter, Qwen through Groq (opt-in) | Merged. Not tested live yet |
+| Bring your own AI keys: only listed installations use the operator's AI | Merged. Not proven live yet |
 | `.limpid.yml` rules from the base branch | Proven live: the gate on [demo #11](https://github.com/magiccreater/limpid-gate-demo/pull/11) uses the author its file declares |
 | GitHub sign-in and the sign-off page | On preview, and sign-in works. A full sign-off isn't proven: on preview it needs two passing reviews first |
 | Hourly recovery of failed webhooks | On preview; the schedule is not switched on |
@@ -39,7 +40,7 @@ Checked on 2026-12-31. **Proven live**: seen working on GitHub or the preview ap
 
 | # | Rule | Tested in |
 |---|---|---|
-| 1 | A browser can't write evidence or gate decisions | Local database only |
+| 1 | A browser can't write evidence or gate decisions | CI |
 | 2 | A push after green makes all evidence stale | CI |
 | 3 | A failed re-run after a pass turns the gate red | CI |
 | 4 | A late result from an older attempt never turns it green | CI |
@@ -88,7 +89,8 @@ The gate never takes a verdict from the webhook payload. Every event triggers th
 Our hosted App is private, so nobody else can install it yet. [Run it yourself](#run-it-yourself) first, with your own GitHub App, then follow these steps.
 
 1. **Install the App.** Open `https://github.com/apps/<your-app>/installations/new` and choose the repository. (The button on the `/install` page points to our private App.)
-2. **Add `.limpid.yml`** to the base branch, for example `main`. A minimal file, with your own job names and author:
+2. **Add your AI keys.** A repository admin opens `https://<your-app-url>/settings/<owner>/<repo>`, signs in with GitHub and saves a key for each service listed there: [OpenRouter](https://openrouter.ai/settings/keys) and [Groq](https://console.groq.com/keys). Without them the AI reviews don't run and the gate stays closed. Skip this if the installation is [listed as the operator's](#whose-ai-keys-are-used) or no reviewers are configured.
+3. **Add `.limpid.yml`** to the base branch, for example `main`. A minimal file, with your own job names and author:
 
    ```yaml
    # .limpid.yml
@@ -99,9 +101,9 @@ Our hosted App is private, so nobody else can install it yet. [Run it yourself](
    ```
 
    [Step 7](#7-set-the-rules-for-a-repository-limpidyml) lists every key.
-3. **Open a pull request** from a branch in the same repository; pull requests from forks stay pending. `limpid/gate` appears on it with its reasons.
-4. **Require the check.** Under **Settings → Rules → Rulesets**, add an active branch ruleset for the base branch with no bypass actors. Require the status check `limpid/gate` **from your App only**, and require branches to be up to date. Until you do this, the gate only advises. On GitHub's free plan, rulesets need a public repository.
-5. **Sign off.** Open `https://<your-app-url>/pr/<owner>/<repo>/<number>`, sign in with GitHub and choose **Sign off on this revision**. The button appears once everything else has passed. Anyone with write access can sign, including the pull request's author.
+4. **Open a pull request** from a branch in the same repository; pull requests from forks stay pending. `limpid/gate` appears on it with its reasons.
+5. **Require the check.** Under **Settings → Rules → Rulesets**, add an active branch ruleset for the base branch with no bypass actors. Require the status check `limpid/gate` **from your App only**, and require branches to be up to date. Until you do this, the gate only advises. On GitHub's free plan, rulesets need a public repository.
+6. **Sign off.** Open `https://<your-app-url>/pr/<owner>/<repo>/<number>`, sign in with GitHub and choose **Sign off on this revision**. The button appears once everything else has passed. Anyone with write access can sign, including the pull request's author.
 
 With no reviewers configured, the gate checks CI, the sign-off and any scan the file sets to `block`, but not secrets. With reviewers, every pull request also needs at least two passing non-author families.
 
@@ -124,7 +126,7 @@ npm test
 npm run build
 ```
 
-CI runs the same commands on every pull request (`.github/workflows/ci.yml`).
+CI runs the same commands on every pull request, plus the database tests (`scripts/db-tests.sh`) against a local Postgres (`.github/workflows/ci.yml`).
 
 ### 3. Get an HTTPS webhook URL
 
@@ -160,11 +162,22 @@ It saves the App's credentials to `.secrets/github-app.json` (mode 600, git-igno
 | `GITHUB_WEBHOOK_SECRET` | Secret GitHub signs webhooks with (`webhook_secret`). Empty means every webhook is rejected. |
 | `LIMPID_SKIP_BLOCKED_REVIEWS` | `true` skips the model reviews when the secret scan or the weak-crypto scan already blocks the change, which saves their cost. The reviews run once a new commit clears the scan. Default `false`: they run anyway, so the author sees every finding at once |
 | `LIMPID_TRUSTED_CHECKS` | Comma-separated `appId:checkName` pairs whose results count as evidence, e.g. `15368:verify` for a GitHub Actions job named `verify` |
-| `LIMPID_REVIEWER_MODELS` | Comma-separated reviewer model ids from `src/lib/review/allowlist.ts`, one per model family. `a\|b` makes `b` the backup of `a` (below) |
-| `LIMPID_MODEL_PRICES` | JSON with each reviewer's `inputPerMillion` and `outputPerMillion` in USD. A model without a price is refused |
-| `OPENROUTER_API_KEY`, `GROQ_API_KEY` | Only for `openrouter/...` and `groq/...` reviewers (below) |
+| `LIMPID_REVIEWER_MODELS` | Comma-separated reviewer model ids from `src/lib/review/allowlist.ts`, one per model family. `a\|b` makes `b` the backup of `a` (below). `free` stands for the free list below |
+| `LIMPID_MODEL_PRICES` | JSON with each Bedrock reviewer's `inputPerMillion` and `outputPerMillion` in USD. A Bedrock model without a price is refused. The free hosted models cost 0 unless you set a price |
+| `LIMPID_REVIEW_DAILY_CAP_USD` | The most each installation may spend on model reviews a day, in USD. Default `1` |
+| `OPENROUTER_API_KEY`, `GROQ_API_KEY` | The operator's own keys for `openrouter/...` and `groq/...` reviewers. Used only for the installations listed in the next row |
+| `LIMPID_OPERATOR_INSTALLATIONS` | Comma-separated GitHub installation ids that may use the operator's keys and Bedrock (below). Unset means nobody |
+| `LIMPID_KEY_ENCRYPTION_KEY` | Secret that encrypts the keys other repositories save: 32 bytes in base64, from `openssl rand -base64 32`. Without it nobody can save or use their own keys. **If you lose or change it, every saved key becomes unusable** and has to be saved again; the settings page says so for each one |
 
-Reviews run on Amazon Bedrock by default. If your AWS account can't call Bedrock, free hosted models can review instead, each with a price of 0:
+#### Whose AI keys are used
+
+The operator is whoever runs the server. The operator's keys and Bedrock review **only** the installations listed in `LIMPID_OPERATOR_INSTALLATIONS`. Every other repository brings its own OpenRouter and Groq keys, saved by a repository admin at `/settings/<owner>/<repo>`. They are stored encrypted and never shown again. Uninstalling the App deletes them, and so does removing the repository from it. Saving a key puts the repository's waiting reviews back in the queue, but one can take an hour or more to start. A repository with a key missing never falls back to the operator's: its AI reviews don't run and the gate stays closed. Bedrock reviewers work only for listed installations.
+
+**This applies to your own repositories too**: list your installation id, or save keys for each repository. To find the id, open **Settings → Applications → Installed GitHub Apps** on GitHub (for an organization, **Settings → GitHub Apps** in the organization) and choose **Configure** next to your App. The id is the number at the end of the page's address, `.../settings/installations/<id>`.
+
+#### Reviewer models
+
+Reviews run on Amazon Bedrock by default. If your AWS account can't call Bedrock, free hosted models can review instead. Set `LIMPID_REVIEWER_MODELS=free`, which is short for:
 
 ```
 LIMPID_REVIEWER_MODELS=openrouter/nvidia/nemotron-3-ultra-550b-a55b:free|openrouter/nvidia/nemotron-3.5-super-vl:free,groq/qwen/qwen3.8-27b
@@ -172,11 +185,13 @@ LIMPID_REVIEWER_MODELS=openrouter/nvidia/nemotron-3-ultra-550b-a55b:free|openrou
 
 That is two reviewers, NVIDIA and Qwen, and the first has a backup. **A backup steps in only when the model before it gives no answer**: over its limit, down or too slow. A "fail" or an invalid reply is final. A backup must be the same model family, so it never changes how many families reviewed, and the ledger records each model that was tried. If no model answers, the gate stays closed and the review is due again after 90 seconds, 15 minutes, 2 hours and 12 hours; it runs when the jobs route is next called.
 
-The free plans are small (checked 2026-12-30). OpenRouter allows 50 free requests a day over all its models, so its backup helps in an outage but not once the day's requests are used. Groq allows 100 requests a day, and 8,000 tokens a minute for this model, so a large pull request can't be reviewed there. OpenRouter requests refuse to pay. Keep the Groq account on its free plan, because a paid one would be billed.
+The free plans are small (checked 2026-12-30). OpenRouter allows 50 free requests a day over all its models, so its backup helps in an outage but not once the day's requests are used. Groq allows 100 requests a day, and 8,000 tokens a minute for this model, so a large pull request can't be reviewed there. These limits apply to each account, so with their own keys everyone uses their own. OpenRouter requests refuse to pay. Keep the Groq account on its free plan, because a paid one would be billed.
+
+Amplify allows 4,096 bytes for all of an environment's settings together, and the App's private key takes about 1,700. If a deploy fails with `BINDING_RESOLUTION_FAILED`, shorten or remove a setting.
 
 **Pull request diffs then leave your AWS account.** NVIDIA's free models may keep prompts and train on them, so with any hosted model configured the app reviews **public repositories only** and records an error for private ones. Code goes only to the models you list, and changing the list makes every earlier pass stale.
 
-For local development put them in `.env.local` (git-ignored) and restart `aws amplifygen3 local run`. For Amplify, `bash scripts/t004/push-secrets.sh` stores the three `GITHUB_*` values as secrets on `preview` and sets `LIMPID_TRUSTED_CHECKS` to `15368:verify`. Set the others with `aws amplifygen3 var set <NAME> <value> --env preview` (add `--secret` and leave out the value for keys).
+For local development put them in `.env.local` (git-ignored) and restart `aws amplifygen3 local run`. For Amplify, first create the app (`aws amplifygen3 create` in step 8). Then `bash scripts/t004/push-secrets.sh` stores the three `GITHUB_*` values as secrets on `preview` and sets `LIMPID_TRUSTED_CHECKS` to `15368:verify`. Set the others with `aws amplifygen3 var set <NAME> <value> --env preview` (add `--secret` and leave out the value for keys, `LIMPID_KEY_ENCRYPTION_KEY` included).
 
 **Scans and model reviews also need `LIMPID_DRAIN_SECRET`** (at least 32 random characters) on the app. The webhook uses it to start them; without it they never run and the gate stays pending.
 
@@ -189,7 +204,7 @@ GitHub doesn't resend a failed webhook on its own. The `Recover` workflow (`.git
 
 ### 6. GitHub sign-in (needed for human sign-off)
 
-Sign-in uses the same GitHub App. In the App's settings on GitHub:
+People also sign in to save their own AI keys. Sign-in uses the same GitHub App. In the App's settings on GitHub:
 
 1. Add the callback URL `<AMPLIFY_BACKEND_URL>/auth/callback/github`. After the first deploy, `aws amplifygen3 backend info --env preview` prints the backend URL. For the local stack, add `http://localhost:<port>/auth/callback/github` too.
 2. Under account permissions, set **Email addresses** to read-only.
@@ -201,7 +216,7 @@ Then replace all three `clientId` values in `amplify.jsonc` (preview, production
 # Local stack: create this gitignored file, then add one line in your editor: GITHUB_CLIENT_SECRET=<your secret>
 # `aws amplifygen3 local run` won't start without it.
 mkdir -p .secrets && touch .secrets/client_secrets.env && chmod 600 .secrets/client_secrets.env
-# Deployed: `aws amplifygen3 deploy` is refused until this is set.
+# Deployed: after `aws amplifygen3 create` (step 8). `aws amplifygen3 deploy` is refused until this is set.
 sed -n 's/^GITHUB_CLIENT_SECRET=//p' .secrets/client_secrets.env | tr -d '\n' | aws amplifygen3 var set GITHUB_CLIENT_SECRET --secret --scope BACKEND --env preview
 ```
 
