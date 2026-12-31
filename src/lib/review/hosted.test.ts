@@ -184,6 +184,15 @@ describe("hosted reviewers (T-026)", () => {
     expect(viaBedrock.model!.publicOnly!(BEDROCK_NOVA)).toBe(false);
 
     const hosted = reviewConfig(env);
+    // The short form: same reviewers and backups, at no cost, without a price list.
+    const short = reviewConfig({ ...env, LIMPID_REVIEWER_MODELS: " free ", LIMPID_MODEL_PRICES: undefined });
+    expect(short.reviewers).toEqual(hosted.reviewers);
+    expect([ULTRA, SUPER, QWEN].map((id) => short.prices[id])).toEqual([free, free, free]);
+    expect(short.model).toBeDefined();
+    const paid = { inputPerMillion: 1, outputPerMillion: 2 };
+    expect(reviewConfig({ ...env, LIMPID_MODEL_PRICES: JSON.stringify({ [QWEN]: paid }) }).prices[QWEN]).toEqual(paid); // a set price wins
+    expect(() => reviewConfig({ ...env, LIMPID_REVIEWER_MODELS: BEDROCK_NOVA, LIMPID_MODEL_PRICES: undefined })).toThrow(/no price/);
+    expect(() => reviewConfig({ ...env, LIMPID_REVIEWER_MODELS: `free,${BEDROCK_NOVA}` })).toThrow(/allow-list/); // only on its own
     expect((await hosted.model!.complete({ ...request, modelId: ULTRA })).text).toBe(PASS);
     expect([hosted.model!.outputCeiling!(QWEN), hosted.model!.timeoutMs!(QWEN), hosted.model!.publicOnly!(QWEN)]).toEqual([900, 10_000, true]);
     expect(reviewConfig({ ...env, GROQ_API_KEY: "" }).model).toBeUndefined();

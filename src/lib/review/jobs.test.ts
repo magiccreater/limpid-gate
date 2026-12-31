@@ -1,3 +1,4 @@
+import { HOSTED_PRICES } from "./hosted";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -329,7 +330,7 @@ describe("review jobs (T-008b)", () => {
 describe("review configuration (T-008b)", () => {
   it("reads reviewers, prices and the daily cap from the environment, refusing bad values", () => {
     const prices = JSON.stringify(PRICES);
-    expect(reviewConfig({})).toEqual({ reviewers: [], prices: {}, dailyCapUsd: 1 });
+    expect(reviewConfig({})).toEqual({ reviewers: [], prices: HOSTED_PRICES, dailyCapUsd: 1 });
     expect(reviewConfig({ LIMPID_REVIEWER_MODELS: `${CLAUDE},${NOVA}`, LIMPID_MODEL_PRICES: prices, LIMPID_REVIEW_DAILY_CAP_USD: "2.5" })).toMatchObject({ reviewers: REVIEWERS, dailyCapUsd: 2.5 });
     expect(() => reviewConfig({ LIMPID_REVIEWER_MODELS: CLAUDE })).toThrow(/no price/);
     expect(() => reviewConfig({ LIMPID_REVIEW_DAILY_CAP_USD: "-1" })).toThrow(/non-negative/);

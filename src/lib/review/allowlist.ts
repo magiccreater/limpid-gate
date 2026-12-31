@@ -11,7 +11,7 @@
 import type { ModelFamily } from "../contracts";
 import { modelFamilyOf } from "../models/registry";
 import { priceOf, type PriceTable } from "./cost";
-import { HOSTED_MODELS } from "./hosted";
+import { FREE_REVIEWERS, HOSTED_MODELS } from "./hosted";
 import type { Reviewer } from "./types";
 
 export const REVIEWER_ALLOW_LIST: readonly string[] = [
@@ -61,9 +61,9 @@ export function resolveReviewers(entries: readonly string[], prices: PriceTable,
   return reviewers;
 }
 
-/** One entry per reviewer, each still carrying its backups. */
+/** One entry per reviewer, each still carrying its backups. `free` alone is the free hosted list. */
 export function parseReviewerIds(value: string | undefined): string[] {
-  return (value ?? "")
+  return (value?.trim() === "free" ? FREE_REVIEWERS : (value ?? ""))
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
