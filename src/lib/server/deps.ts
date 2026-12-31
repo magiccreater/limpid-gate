@@ -89,7 +89,7 @@ export function appReviewConfig(keyStore: AiKeyStore, env: Record<string, string
       }
       const own = await openKeys(keyStore, masterKey(env), repo);
       if (services.some((s) => !own[s])) {
-        return missing(`This repository is reviewed with its own AI keys, and needs one for each of: ${services.join(", ")}. A repository admin can save them in Limpid Gate's settings for this repository. The review then runs within about an hour.`);
+        return missing(`This repository is reviewed with its own AI keys, and needs one for each of: ${services.join(", ")}. A repository admin can save them in Limpid Gate's settings for this repository. After that, the review can take an hour or more to start.`);
       }
       return { model: hostedReviewModel(own) };
     },

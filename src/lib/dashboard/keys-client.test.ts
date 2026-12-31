@@ -7,8 +7,8 @@ const view: KeysView = {
   canSave: true,
   blocked: null,
   services: [
-    { service: "OpenRouter", savedAt: "2026-12-31T01:02:03Z" },
-    { service: "Groq", savedAt: null },
+    { service: "OpenRouter", savedAt: "2026-12-31T01:02:03Z", needed: true, usable: true },
+    { service: "Groq", savedAt: null, needed: true, usable: false },
   ],
 };
 
@@ -54,7 +54,7 @@ describe("keys-client (T-029)", () => {
   });
 
   it("refuses a malformed view and drops fields it doesn't know", async () => {
-    for (const bad of [null, {}, { ...view, mode: "other" }, { ...view, canSave: "yes" }, { ...view, blocked: "other" }, { ...view, services: [{ service: "Other", savedAt: null }] }, { ...view, services: [null] }, { ...view, services: [{ service: "Groq" }] }]) {
+    for (const bad of [null, {}, { ...view, mode: "other" }, { ...view, canSave: "yes" }, { ...view, blocked: "other" }, { ...view, services: [{ ...view.services[1], service: "Other" }] }, { ...view, services: [null] }, { ...view, services: [{ service: "Groq", needed: true, usable: true }] }, { ...view, services: [{ service: "Groq", savedAt: null, usable: false }] }, { ...view, services: [{ ...view.services[1], usable: "no" }] }]) {
       expect(await loadKeys("acme", "demo", answering(200, bad).fetcher)).toEqual({ kind: "unavailable" });
     }
     const leaky = { ...view, key: KEY, services: view.services.map((s) => ({ ...s, key: KEY })) };

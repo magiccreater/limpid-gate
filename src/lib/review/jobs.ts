@@ -94,8 +94,8 @@ export interface ReviewRunResult {
   deferred: number[];
 }
 
-/** `deferUntil` waits without using an attempt; `unavailable` uses one. */
-type ReviewOutcomeKind = "reviewed" | "skipped" | { deferUntil: Date; reason: string; noAiKey?: true } | { unavailable: string };
+/** `moved`: GitHub shows the PR closed or on other commits, so the job ends, but may be queued again. `deferUntil` waits without using an attempt; `unavailable` uses one. */
+type ReviewOutcomeKind = "reviewed" | "moved" | "skipped" | { deferUntil: Date; reason: string; noAiKey?: true } | { unavailable: string };
 
 /**
  * Reserve each reviewer’s full input allowance and capped output per chunk.
@@ -169,7 +169,7 @@ async function reviewRevision(deps: ReviewRunnerDeps, job: ReviewJob, deadline: 
   if (keyless.length > 0 && latest.every((e) => e.status === "pass" || isKeyless(e.source)) && gh.getPull) {
     // Scanned, and waiting for keys since. Without them there is nothing to add to the ledger.
     const pull = await gh.getPull(job.prNumber, signal);
-    if (!isJobs(pull, job)) return "reviewed";
+    if (!isJobs(pull, job)) return "moved";
     if ("missing" in (await chooseModel(reviews, job, gh, pull, signal))) return waitForKeys(now);
   }
 
@@ -206,7 +206,7 @@ async function reviewRevision(deps: ReviewRunnerDeps, job: ReviewJob, deadline: 
     guard();
     if (!gh.getPull) throw new Error("cannot verify review authorship without a pull snapshot");
     pull = await gh.getPull(job.prNumber, signal);
-    if (!isJobs(pull, job)) return "reviewed";
+    if (!isJobs(pull, job)) return "moved";
     // The gate fails on an invalid file whatever the reviews say, so don't pay for them. Wait rather than finish:
     // the job would otherwise never run if the file is repaired before the gate has seen it broken.
     if (pull.repoPolicy?.kind === "invalid") return { deferUntil: new Date(now().getTime() + INVALID_POLICY_RETRY_MS), reason: `${POLICY_FILE} on the base branch is invalid` };
@@ -357,7 +357,8 @@ export async function runReviewJobs(deps: ReviewRunnerDeps, options: { now?: () 
         outcome = wait === undefined || attempts >= MAX_ATTEMPTS ? { dead: kind.unavailable } : { retryAt: new Date(now().getTime() + wait), error: kind.unavailable };
       } else if (typeof kind === "object") {
         // Stopped by the budget or an invalid policy file, not a failure: wait and keep the attempt.
-        attempts = job.attempts;
+        // Waiting for keys starts the count again: GitHub errors in between must not add up over the days.
+        attempts = kind.noAiKey ? 0 : job.attempts;
         outcome = { retryAt: kind.deferUntil, error: kind.reason };
       } else {
         outcome = "done";
@@ -373,7 +374,8 @@ export async function runReviewJobs(deps: ReviewRunnerDeps, options: { now?: () 
       clearTimeout(timer);
       controller.abort(new JobDeadlineError(`review job ${job.id}: run finished`));
     }
-    const recorded = await deps.store.finishReviewJob(job, attempts, outcome);
+    const note = kind === "moved" ? "pr_moved" : typeof kind === "object" && "noAiKey" in kind ? "no_ai_key" : undefined;
+    const recorded = await deps.store.finishReviewJob(job, attempts, outcome, note);
     if (recorded === "lost") result.lost.push(job.id);
     else if (recorded === "dead") result.dead.push(job.id);
     else if (recorded === "retry") (typeof kind === "object" && "deferUntil" in kind ? result.deferred : result.retried).push(job.id);

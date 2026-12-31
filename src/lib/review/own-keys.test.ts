@@ -158,6 +158,9 @@ describe("whose AI keys a review uses (T-029)", () => {
     expect(store.reviewJobs[0]).toMatchObject({ status: "pending", attempts: 0, nextAttemptAt: new Date(time + NO_AI_KEY_RETRY_MS) });
     expect(titles(p.reviewsOf())).toEqual(["AI key missing", "AI key missing"]);
     expect(await store.invalidReviews(store.revisions[0].id)).toEqual([]); // not a final error
+    const said = JSON.stringify(p.reviewsOf()[0].findings);
+    expect(said).toContain("can take an hour or more"); // the hourly schedule may be off, so promise nothing
+    expect(said).not.toContain("within");
     expect(p.reviewsOf().map((e) => e.status)).toEqual(["error", "error"]);
     const evidence = store.evidence.length;
     for (let hour = 0; hour < 8; hour++) {
@@ -334,5 +337,218 @@ describe("whose AI keys a review uses (T-029)", () => {
     expect(run.reviewed).toHaveLength(0);
     expect(sent.length).toBeGreaterThan(0);
     expect(await p.gate()).not.toBe("pass");
+  });
+
+  describe("the queue: waiting jobs never block others, and new keys always get their turn", () => {
+    const OURS = { githubInstallationId: OPERATOR, githubRepoId: 700 };
+    const refuse = (bad: string) => (respond = (model, key) => (key === bad ? new Response("{}", { status: 401 }) : ok(model)));
+
+    it("AC-299: a new review is reached by the next drain, however many overdue jobs wait for keys", async () => {
+      const byName: Record<string, ReturnType<typeof project>> = {};
+      for (let n = 0; n < 60; n++) byName[`w${n}`] = project({ githubInstallationId: 1000 + n, githubRepoId: 5000 + n }, `acme/w${n}`);
+      for (const p of Object.values(byName)) await p.gate();
+      byName.ours = project(OURS, "acme/ours");
+      // Each job takes over a second, as it does with GitHub, so an hour's three drains clear under 30 of them.
+      const drain = () => runReviewJobs({ store, github: async (_i, _o, repo) => ((time += 1_200), byName[repo].client), reviews: byName.ours.reviews }, { now: () => new Date(time) });
+      while (store.reviewJobs.some((j) => j.nextAttemptAt.getTime() === 0)) await drain();
+      time += 2 * NO_AI_KEY_RETRY_MS;
+      let hour = 0;
+      for (let i = 0; i < 3; i++) hour += (await drain()).deferred.length;
+      expect(hour).toBeGreaterThan(3);
+      expect(hour).toBeLessThan(30);
+      time += 2 * NO_AI_KEY_RETRY_MS; // all 60 are overdue
+
+      await byName.ours.gate();
+      store.reviewJobs.at(-1)!.nextAttemptAt = new Date(time); // as Postgres stamps a new job
+      expect((await drain()).reviewed).toHaveLength(1);
+      expect(await byName.ours.gate()).toBe("pass");
+      // The waiting ones still get their turn after it.
+      expect((await drain()).deferred.length).toBeGreaterThan(1);
+    });
+
+    it("AC-299: among other jobs, the one due first runs first, not the oldest", async () => {
+      const a = project(OURS, "acme/a");
+      const b = project({ ...OURS, githubRepoId: 701 }, "acme/b");
+      await a.gate();
+      await b.gate();
+      store.reviewJobs[0].nextAttemptAt = new Date(time - 1_000);
+      store.reviewJobs[1].nextAttemptAt = new Date(time - 2_000);
+      const [first] = await store.takeReviewJobs(new Date(time), new Date(time + 1_000), 1);
+      expect(first.id).toBe(store.reviewJobs[1].id);
+    });
+
+    it("AC-300: replacing a refused key runs the review now, also when the job had given up", async () => {
+      for (const giveUp of [false, true]) {
+        store = new MemoryLedgerStore();
+        sent = [];
+        await save(ALICE, "alice", ["OpenRouter"]);
+        await save(ALICE, "bob", ["Groq"]);
+        refuse(secret("bob", "Groq"));
+        const p = project(ALICE);
+        await p.gate();
+        expect((await p.run()).retried).toHaveLength(1);
+        for (const wait of giveUp ? UNAVAILABLE_RETRY_MS : []) {
+          time += wait;
+          await p.run();
+        }
+        expect(store.reviewJobs[0].status).toBe(giveUp ? "dead" : "pending");
+        sent = [];
+        store.clock = () => new Date(time);
+        await save(ALICE, "alice", ["Groq"]);
+        expect(store.reviewJobs[0]).toMatchObject({ status: "pending", attempts: 0, nextAttemptAt: new Date(time) });
+        expect((await p.run()).reviewed).toHaveLength(1);
+        expect(sent).toEqual([{ service: "Groq", model: "qwen/qwen3.8-27b", key: secret("alice", "Groq") }]); // the pass isn't asked again
+        expect(await p.gate()).toBe("pass");
+      }
+    });
+
+    it("AC-300: a save requeues only that repository's current revisions, and nothing that was finally answered", async () => {
+      await save(ALICE, "alice");
+      const p = project(ALICE);
+      await p.gate();
+      await p.run();
+      expect(await p.gate()).toBe("pass");
+      await save(ALICE, "alice");
+      expect(store.reviewJobs[0].status).toBe("done"); // everyone passed
+
+      respond = (model) => ok(model, "not a verdict");
+      p.gh.pull = { ...p.gh.pull, headSha: "c".repeat(40) };
+      await p.gate();
+      await p.run();
+      await save(ALICE, "alice");
+      expect(store.reviewJobs[1].status).toBe("done"); // an invalid reply is final
+
+      p.gh.pull = { ...p.gh.pull, headSha: "d".repeat(40) };
+      await p.gate();
+      Object.assign(store.reviewJobs[2], { status: "dead", attempts: 5 });
+      for (const other of [{ ...ALICE, githubRepoId: 101 }, { ...ALICE, githubInstallationId: 3 }]) await save(other, "bob");
+      expect(store.reviewJobs[2].status).toBe("dead");
+      p.gh.pull = { ...p.gh.pull, headSha: "e".repeat(40) };
+      await p.gate();
+      await save(ALICE, "alice");
+      expect(store.reviewJobs[2].status).toBe("dead"); // no longer the current revision
+    });
+
+    it("AC-300: GitHub errors while waiting for keys never add up to a dead job", async () => {
+      const p = project(ALICE);
+      await p.gate();
+      await p.run();
+      for (let i = 0; i < 12; i++) {
+        time += NO_AI_KEY_RETRY_MS;
+        const getPull = vi.spyOn(p.client, "getPull").mockRejectedValueOnce(new Error("GitHub answered 502"));
+        expect((await p.run()).retried).toHaveLength(1);
+        getPull.mockRestore();
+        time += NO_AI_KEY_RETRY_MS;
+        expect((await p.run()).deferred).toHaveLength(1);
+        expect(store.reviewJobs[0]).toMatchObject({ status: "pending", attempts: 0 });
+      }
+    });
+
+    it.each([["closed", { state: "closed" }], ["pushed away", { headSha: "f".repeat(40) }]] as const)("AC-301: a pull request %s while waiting, then back, is queued again", async (_name, change) => {
+      const p = project(ALICE);
+      const open = p.gh.pull;
+      await p.gate();
+      await p.run();
+      p.gh.pull = { ...open, ...change };
+      await save(ALICE, "alice");
+      time += NO_AI_KEY_RETRY_MS;
+      await p.run();
+      expect(store.reviewJobs[0].status).toBe("done");
+      p.gh.pull = open;
+      await p.gate();
+      expect(store.reviewJobs).toHaveLength(1);
+      expect((await p.run()).reviewed).toHaveLength(1);
+      expect(await p.gate()).toBe("pass");
+      await p.gate();
+      expect(store.reviewJobs[0].status).toBe("done"); // and only once
+    });
+
+    it("AC-301: reopening gives a job that had given up another try, but not a final answer", async () => {
+      await save(ALICE, "alice");
+      const p = project(ALICE);
+      await p.gate();
+      Object.assign(store.reviewJobs[0], { status: "dead", attempts: 5 });
+      await p.gate();
+      expect(store.reviewJobs[0].status).toBe("dead"); // an ordinary re-check changes nothing
+      await store.closePull(ALICE.githubInstallationId, ALICE.githubRepoId, 1);
+      await p.gate();
+      expect(store.reviewJobs[0]).toMatchObject({ status: "pending", attempts: 0 });
+      respond = (model) => ok(model, "not a verdict");
+      await p.run();
+      sent = [];
+      await store.closePull(ALICE.githubInstallationId, ALICE.githubRepoId, 1);
+      expect(await p.gate()).toBe("fail");
+      expect(store.reviewJobs[0].status).toBe("done");
+      expect(sent).toEqual([]);
+    });
+
+    it("AC-302: a key saved while the job runs with the old one gets its own run after it, never beside it", async () => {
+      for (const last of [false, true]) {
+        store = new MemoryLedgerStore();
+        store.clock = () => new Date(time);
+        await save(ALICE, "alice", ["OpenRouter"]);
+        await save(ALICE, "bob", ["Groq"]);
+        const p = project(ALICE);
+        await p.gate();
+        if (last) store.reviewJobs[0].attempts = 4; // this failure would be the last
+        respond = async (model, key) => {
+          if (key !== secret("bob", "Groq")) return ok(model);
+          await save(ALICE, "alice", ["Groq"]);
+          expect(await store.takeReviewJobs(new Date(time), new Date(time + 1_000), 1)).toEqual([]); // still leased
+          return new Response("{}", { status: 401 });
+        };
+        expect((await p.run()).retried).toHaveLength(1);
+        expect(store.reviewJobs[0]).toMatchObject({ status: "pending", attempts: 0, nextAttemptAt: new Date(time) });
+        sent = [];
+        expect((await p.run()).reviewed).toHaveLength(1);
+        expect(sent.map((s) => s.key)).toEqual([secret("alice", "Groq")]);
+        expect(await p.gate()).toBe("pass");
+      }
+    });
+
+    it("AC-302: a run that died after the save: the next run starts with the new key and all its attempts, and the dead run's reservation is spent", async () => {
+      const p = project(ALICE);
+      await p.gate();
+      const [dead] = await store.takeReviewJobs(new Date(time), new Date(time + 1_000), 1);
+      await store.reserveJobBudget(dead, "2026-12-31", 0.4, 1);
+      store.reviewJobs[0].attempts = 3;
+      await save(ALICE, "alice");
+      expect(store.reviewJobs[0]).toMatchObject({ leaseToken: dead.leaseToken, attempts: 0 });
+      time += 2_000;
+      expect((await p.run()).reviewed).toHaveLength(1);
+      expect(store.reviewJobs[0].status).toBe("done");
+      expect(store.spend.get(`${dead.installationId}:2026-12-31`)).toMatchObject({ costUsd: 0.4, reservedUsd: 0 });
+      expect(await store.finishReviewJob(dead, 1, "done")).toBe("lost");
+    });
+  });
+
+  it("AC-297: a reply that repeats either of the repository's keys, however it is escaped, is invalid and isn't stored", async () => {
+    await save(ALICE, "alice");
+    const p = project(ALICE);
+    const finding = { severity: "high", file: "a.ts", line: 1, title: "t", detail: "d", blocking: true };
+    const reply = (over: object, f: object = {}) => ({ verdict: "fail", summary: "s", findings: [{ ...finding, ...f }], ...over });
+    const escaped = (key: string) => [...key].map((c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`).join("");
+    const places: ((key: string) => object)[] = [
+      (k) => reply({ summary: k }),
+      (k) => reply({}, { title: k }),
+      (k) => reply({}, { detail: `${"x".repeat(1_995)}${k}` }), // cut off in the middle when stored
+      (k) => reply({}, { file: k }),
+      (k) => reply({ [k]: 1 }), // an unknown field's name is quoted in the error
+    ];
+    let n = 0;
+    for (const service of ["OpenRouter", "Groq"] as const) {
+      for (const place of places) {
+        for (const write of [(k: string) => k, escaped]) {
+          const key = secret("alice", service);
+          respond = (model) => ok(model, "```json\n" + JSON.stringify(place("KEY-HERE")).replace("KEY-HERE", write(key)) + "\n```");
+          p.gh.pull = { ...p.gh.pull, headSha: (++n).toString(16).padStart(40, "0") };
+          await p.gate();
+          expect((await p.run()).reviewed).toHaveLength(1);
+          const kept = JSON.stringify(store.evidence);
+          expect(kept).not.toContain(key.slice(0, 5));
+          expect(await store.invalidReviews(store.revisions.at(-1)!.id)).toHaveLength(2);
+        }
+      }
+    }
   });
 });

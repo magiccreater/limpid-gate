@@ -68,8 +68,8 @@ export function changeNote(service: KeyService, action: Busy["action"], hadKey: 
 interface ServiceCardProps {
   entry: KeysView["services"][number];
   canSave: boolean;
-  /** The key isn't used: the operator's keys review this repository. */
-  unused?: boolean;
+  /** Nothing uses this key, so it can only be deleted. */
+  unused: boolean;
   busy: Busy | null;
   note: ServiceNote | null;
   confirming: boolean;
@@ -79,8 +79,10 @@ interface ServiceCardProps {
   onRetry: () => void;
 }
 
-function ServiceCard({ entry, canSave, unused = false, busy, note, confirming, onSave, onAskDelete, onDelete, onRetry }: ServiceCardProps) {
-  const { service, savedAt } = entry;
+function ServiceCard({ entry, canSave, unused, busy, note, confirming, onSave, onAskDelete, onDelete, onRetry }: ServiceCardProps) {
+  const { service, savedAt, usable } = entry;
+  // Without a master key nothing opens, and that isn't this key's fault, so don't ask for it again.
+  const broken = savedAt !== null && !usable && canSave && !unused;
   const id = `key-${service.toLowerCase()}`;
   const headingRef = useRef<HTMLHeadingElement>(null);
   const deleteRef = useRef<HTMLButtonElement>(null);
@@ -108,18 +110,27 @@ function ServiceCard({ entry, canSave, unused = false, busy, note, confirming, o
         <h2 id={`${id}-title`} ref={headingRef} tabIndex={-1}>
           {service}
         </h2>
-        <span className={styles.stateBadge} data-tone={savedAt ? "pass" : "warn"}>
-          <Icon name={savedAt ? "check" : "clock"} size={13} />
-          {savedAt ? "Key saved" : "Key missing"}
+        <span className={styles.stateBadge} data-tone={savedAt && !broken ? "pass" : "warn"}>
+          <Icon name={savedAt && !broken ? "check" : "clock"} size={13} />
+          {broken ? "Save again" : savedAt ? "Key saved" : unused ? "No key" : "Key missing"}
         </span>
       </div>
       <p>
-        {savedAt ? `A key was saved${savedDate(savedAt)}. It can't be shown again. ` : "No key is saved for this repository. "}
-        Create a key at{" "}
-        <a className={styles.textLink} href={KEY_PAGES[service].url} target="_blank" rel="noreferrer">
-          {KEY_PAGES[service].label}
-        </a>
-        .
+        {broken
+          ? `The key saved${savedDate(savedAt)} can't be opened any more, so it isn't used. Save it again, or delete it. `
+          : savedAt
+            ? `A key was saved${savedDate(savedAt)}. It can't be shown again. `
+            : "No key is saved for this repository. "}
+        {savedAt && !entry.needed && "The AI reviewers on this server don't use this key."}
+        {!unused && (
+          <>
+            Create a key at{" "}
+            <a className={styles.textLink} href={KEY_PAGES[service].url} target="_blank" rel="noreferrer">
+              {KEY_PAGES[service].label}
+            </a>
+            .
+          </>
+        )}
       </p>
 
       {canSave && (
@@ -141,7 +152,7 @@ function ServiceCard({ entry, canSave, unused = false, busy, note, confirming, o
             {/* aria-disabled keeps keyboard focus on the button while it works. */}
             <button type="submit" className={styles.primaryBtn} aria-disabled={busy !== null}>
               <Icon name="lock" size={15} />
-              {saving ? "Saving…" : savedAt ? "Replace key" : "Save key"}
+              {saving ? "Saving…" : broken ? "Save again" : savedAt ? "Replace key" : "Save key"}
             </button>
           </div>
         </form>
@@ -321,11 +332,17 @@ export function SettingsBody({
   }
 
   const { view } = screen;
-  const card = (entry: KeysView["services"][number], canSave: boolean, unused = false) => (
+  // Keep the card of a key that was just deleted, or its result would vanish with it.
+  const services: KeysView["services"] =
+    note && !view.services.some((s) => s.service === note.service)
+      ? [...view.services, { service: note.service, savedAt: null, needed: false, usable: false }]
+      : view.services;
+  const stored = services.filter((s) => s.savedAt !== null || note?.service === s.service);
+  const card = (entry: KeysView["services"][number], canSave: boolean, unused = !entry.needed) => (
     <ServiceCard
       key={entry.service}
       entry={entry}
-      canSave={canSave}
+      canSave={canSave && !unused}
       unused={unused}
       busy={busy}
       note={note?.service === entry.service ? note : null}
@@ -337,8 +354,6 @@ export function SettingsBody({
     />
   );
   if (view.mode === "operator") {
-    // Keep the card of a key that was just deleted, or its result would vanish with it.
-    const stored = view.services.filter((s) => s.savedAt !== null || note?.service === s.service);
     return (
       <>
         <section className={styles.card}>
@@ -354,7 +369,6 @@ export function SettingsBody({
     );
   }
   if (view.blocked === "bedrock") {
-    const stored = view.services.filter((s) => s.savedAt !== null || note?.service === s.service);
     return (
       <>
         <section className={styles.card}>
@@ -368,16 +382,19 @@ export function SettingsBody({
       </>
     );
   }
-  if (view.services.length === 0) {
+  if (!view.services.some((s) => s.needed)) {
     return (
-      <section className={styles.card}>
-        <h2>No keys to add</h2>
-        <p>The AI reviewers set up on this server don&apos;t use OpenRouter or Groq, so there is no key to save here.</p>
-      </section>
+      <>
+        <section className={styles.card}>
+          <h2>No keys to add</h2>
+          <p>The AI reviewers set up on this server don&apos;t use OpenRouter or Groq, so there is no key to save here.</p>
+        </section>
+        {stored.map((entry) => card(entry, false))}
+      </>
     );
   }
 
-  const missing = view.services.filter((s) => s.savedAt === null).map((s) => s.service);
+  const missing = view.services.filter((s) => s.needed && !s.usable).map((s) => s.service);
   return (
     <>
       {!view.canSave && (
@@ -392,7 +409,7 @@ export function SettingsBody({
           that, a review that was already waiting can take an hour or more to start.
         </p>
       )}
-      {view.services.map((entry) => card(entry, view.canSave))}
+      {services.map((entry) => card(entry, view.canSave))}
       <section className={styles.card} aria-labelledby="keys-facts">
         <h2 id="keys-facts">Before you add a key</h2>
         <ul className={`${styles.reasonList} ${styles.bullets}`}>
@@ -408,7 +425,7 @@ export function SettingsBody({
             <strong>Keys are stored encrypted</strong> and never shown again, not even in part.
           </li>
           <li>
-            <strong>No key, no pass.</strong> Without every key listed here, the AI reviews don&apos;t run and the gate stays closed.
+            <strong>No key, no pass.</strong> Without every key the reviewers need, the AI reviews don&apos;t run and the gate stays closed.
           </li>
           <li>A key isn&apos;t tried out when you save it. If a service refuses it, the pull request says the reviewer is unavailable.</li>
         </ul>

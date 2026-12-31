@@ -34,8 +34,16 @@ export interface KeysView {
   canSave: boolean;
   /** bedrock: a configured reviewer or backup runs on Bedrock, so no key makes this repository reviewable. */
   blocked: "bedrock" | null;
-  /** What the configured reviewers need. */
-  services: { service: HostedService; savedAt: string | null }[];
+  /** What the configured reviewers need, and every other key that is stored, so that it can be deleted. */
+  services: {
+    service: HostedService;
+    /** When the stored key was saved, whether or not it can be used. */
+    savedAt: string | null;
+    /** A configured reviewer or backup uses this service. */
+    needed: boolean;
+    /** A key is stored and opens. False for one sealed with another master key: it has to be saved again. */
+    usable: boolean;
+  }[];
 }
 
 const SERVICES: readonly HostedService[] = ["OpenRouter", "Groq"];
@@ -89,7 +97,7 @@ async function handle(request: Request, params: { owner: string; repo: string },
     if (action === "save") {
       if (operator) return reply(409, { error: "operator" });
       if (!deps.masterKey) return reply(503, { error: "not_configured", message: "This server can't store keys yet. Ask its operator to finish setting it up." });
-      // It would never be used, and `services` wouldn't show that it's here.
+      // It would never be used.
       if (!needed.includes(service)) return badRequest(`The reviewers don't use ${service}, so no key is needed for it.`);
       await deps.store.saveAiKey(repo, service, sealKey(deps.masterKey, repo, service, key));
     } else {
@@ -103,12 +111,11 @@ async function handle(request: Request, params: { owner: string; repo: string },
     mode: operator ? "operator" : "own",
     canSave: !operator && deps.masterKey !== null,
     blocked: !operator && deps.modelIds.some((id) => !hostedServiceOf(id)) ? "bedrock" : null,
-    services: needed.map((s) => {
+    services: SERVICES.flatMap((s) => {
       const row = saved.find((r) => r.service === s);
-      // One that doesn't open counts as missing, here as in a review: it has to be saved again. In operator mode
-      // or without a master key none is used, so show every one that is stored: it can still be deleted.
-      const show = row && (operator || !deps.masterKey || unsealKey(deps.masterKey, repo, s, row.sealed) !== null);
-      return { service: s, savedAt: show ? row.savedAt : null };
+      if (!row && !needed.includes(s)) return [];
+      const usable = !!row && deps.masterKey !== null && unsealKey(deps.masterKey, repo, s, row.sealed) !== null;
+      return [{ service: s, savedAt: row?.savedAt ?? null, needed: needed.includes(s), usable }];
     }),
   };
   return reply(200, view);

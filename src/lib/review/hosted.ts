@@ -12,6 +12,7 @@
  * reply without usage is refused. A service that gives no answer at all (over its limit,
  * down, refusing the key) is `ReviewerUnavailable`, the only thing a backup may step in for.
  */
+import { answerBody } from "./parse";
 import { ReviewerUnavailable, type ReviewModel, type ReviewModelRequest, type ReviewModelResponse } from "./types";
 
 export type HostedService = "OpenRouter" | "Groq";
@@ -109,6 +110,24 @@ const isCount = (n: unknown): n is number => Number.isSafeInteger(n) && (n as nu
 /** Statuses that mean the service didn't review: bad key, no balance, model gone, timed out, too large for the plan, over a limit. */
 const NO_ANSWER = new Set([401, 402, 403, 404, 408, 413, 429]);
 
+/** Every string in a parsed answer, field names included: an error quotes unknown ones. */
+function stringsIn(value: unknown): string[] {
+  if (typeof value === "string") return [value];
+  if (!value || typeof value !== "object") return [];
+  return Object.entries(value).flatMap(([name, v]) => [name, ...stringsIn(v)]);
+}
+
+/** Whether the reply holds one of these keys whole, as it is or escaped. A part of one can't be told from other text. */
+function repeats(text: string, keys: (string | undefined)[]): boolean {
+  let parts = [text];
+  try {
+    parts = [text, ...stringsIn(JSON.parse(answerBody(text) ?? ""))];
+  } catch {
+    // Not a verdict, so none of it is stored.
+  }
+  return keys.some((key) => !!key && parts.some((part) => part.includes(key)));
+}
+
 export function hostedReviewModel(keys: Partial<Record<HostedService, string>>, send: typeof fetch = fetch): ReviewModel {
   const route = (id: string) => (Object.hasOwn(ROUTES, id) ? ROUTES[id] : undefined);
   return {
@@ -172,7 +191,7 @@ export function hostedReviewModel(keys: Partial<Record<HostedService, string>>, 
       }
       const text = choice.message?.content;
       // A finding can quote the change, and the change can contain this key. Never store it.
-      if (typeof text === "string" && text.includes(key)) return { text: "", error: `${r.service} repeated a secret in its reply`, usage };
+      if (typeof text === "string" && repeats(text, Object.values(keys))) return { text: "", error: `${r.service} repeated a secret in its reply`, usage };
       return { text: typeof text === "string" ? text : "", usage };
     },
   };

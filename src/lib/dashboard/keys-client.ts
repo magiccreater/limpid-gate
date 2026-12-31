@@ -12,7 +12,14 @@ export interface KeysView {
   canSave: boolean;
   /** bedrock: a configured reviewer runs on Bedrock, so no key makes this repository reviewable. */
   blocked: "bedrock" | null;
-  services: { service: KeyService; savedAt: string | null }[];
+  /** What the reviewers need, plus any other stored key. */
+  services: {
+    service: KeyService;
+    savedAt: string | null;
+    needed: boolean;
+    /** False when nothing is stored, or the stored key can't be opened. */
+    usable: boolean;
+  }[];
 }
 
 export type KeysLoadResult =
@@ -42,9 +49,10 @@ function readView(value: unknown): KeysView | null {
   if (!v || (v.mode !== "own" && v.mode !== "operator") || typeof v.canSave !== "boolean" || (v.blocked !== null && v.blocked !== "bedrock") || !Array.isArray(v.services)) return null;
   const services: KeysView["services"] = [];
   for (const s of v.services as unknown[]) {
-    const { service, savedAt } = (s ?? {}) as Record<string, unknown>;
+    const { service, savedAt, needed, usable } = (s ?? {}) as Record<string, unknown>;
     if ((service !== "OpenRouter" && service !== "Groq") || (savedAt !== null && typeof savedAt !== "string")) return null;
-    services.push({ service, savedAt });
+    if (typeof needed !== "boolean" || typeof usable !== "boolean") return null;
+    services.push({ service, savedAt, needed, usable });
   }
   return { mode: v.mode, canSave: v.canSave, blocked: v.blocked, services };
 }

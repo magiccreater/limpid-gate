@@ -11,9 +11,11 @@ const render = (screen: ScreenState, more: Partial<SettingsBodyProps> = {}) =>
   renderToStaticMarkup(
     <SettingsBody owner="acme" repo="demo" screen={screen} onSignIn={nothing} onRetry={nothing} onSave={nothing} onAskDelete={nothing} onDelete={nothing} {...more} />,
   );
+type Entry = KeysView["services"][number];
+const entry = (service: Entry["service"], savedAt: string | null, over: Partial<Entry> = {}): Entry => ({ service, savedAt, needed: true, usable: savedAt !== null, ...over });
 const own = (openRouter: string | null, groq: string | null, canSave = true): ScreenState => ({
   kind: "ok",
-  view: { mode: "own", canSave, blocked: null, services: [{ service: "OpenRouter", savedAt: openRouter }, { service: "Groq", savedAt: groq }] } satisfies KeysView,
+  view: { mode: "own", canSave, blocked: null, services: [entry("OpenRouter", openRouter), entry("Groq", groq)] },
 });
 const SAVED = "2026-12-31T01:02:03Z";
 const inputs = (html: string) => html.match(/<input[^>]*>/g) ?? [];
@@ -27,7 +29,7 @@ describe("AI key settings states (T-029)", () => {
       [{ kind: "not_found" }, "No such repository, Limpid Gate isn&#x27;t installed there, or your GitHub account isn&#x27;t an admin of it."],
       [{ kind: "not_configured" }, "can&#x27;t store keys yet"],
       [{ kind: "unavailable" }, "Try again"],
-      [{ kind: "ok", view: { mode: "operator", canSave: false, blocked: null, services: [{ service: "Groq", savedAt: null }] } }, "No keys needed"],
+      [{ kind: "ok", view: { mode: "operator", canSave: false, blocked: null, services: [entry("Groq", null)] } }, "No keys needed"],
       [{ kind: "ok", view: { mode: "own", canSave: true, blocked: null, services: [] } }, "No keys to add"],
     ];
     for (const [screen, expected] of text) {
@@ -69,7 +71,7 @@ describe("AI key settings states (T-029)", () => {
   });
 
   it("on the operator's repositories, keys stored earlier can only be deleted", () => {
-    const operator = (savedAt: string | null): ScreenState => ({ kind: "ok", view: { mode: "operator", canSave: false, blocked: null, services: [{ service: "Groq", savedAt }] } });
+    const operator = (savedAt: string | null): ScreenState => ({ kind: "ok", view: { mode: "operator", canSave: false, blocked: null, services: [entry("Groq", savedAt)] } });
     const html = render(operator(SAVED));
     expect(inputs(html)).toEqual([]);
     expect(html).toContain("still stored, but not used");
@@ -80,10 +82,49 @@ describe("AI key settings states (T-029)", () => {
   });
 
   it("never asks for a key that couldn't help, when a reviewer runs on Bedrock", () => {
-    const html = render({ kind: "ok", view: { mode: "own", canSave: true, blocked: "bedrock", services: [{ service: "Groq", savedAt: null }] } });
+    const html = render({ kind: "ok", view: { mode: "own", canSave: true, blocked: "bedrock", services: [entry("Groq", null)] } });
     expect(html).toContain("can&#x27;t be reviewed here");
     expect(html).toContain("the gate stays closed");
     expect(inputs(html)).toEqual([]);
+  });
+
+  const view = (services: Entry[], over: Partial<KeysView> = {}): ScreenState => ({ kind: "ok", view: { mode: "own", canSave: true, blocked: null, services, ...over } });
+
+  it("AC-303: a stored key that can't be opened must be saved again, can be deleted, and still counts as missing", () => {
+    const html = render(view([entry("OpenRouter", SAVED), entry("Groq", SAVED, { usable: false })]));
+    expect(html).toContain("The key saved on 31 December 2026 (UTC) can&#x27;t be opened any more, so it isn&#x27;t used. Save it again, or delete it.");
+    expect(html).toContain("Save again");
+    expect(inputs(html)).toHaveLength(2);
+    expect(html).toContain("Delete Groq key");
+    expect(html).toContain("until you add your Groq key.");
+  });
+
+  it("AC-303: without a master key a stored key isn't called broken", () => {
+    const html = render(view([entry("OpenRouter", null), entry("Groq", SAVED, { usable: false })], { canSave: false }));
+    expect(html).not.toMatch(/Save it again|can&#x27;t be opened/);
+    expect(html).toContain("Delete Groq key");
+    expect(inputs(html)).toEqual([]);
+  });
+
+  it("AC-303: a stored key the reviewers don't need can only be deleted, and never keeps the gate closed", () => {
+    for (const usable of [true, false]) {
+      const html = render(view([entry("OpenRouter", SAVED), entry("Groq", SAVED, { needed: false, usable })]));
+      expect(html).toContain("The AI reviewers on this server don&#x27;t use this key.");
+      expect(html).toContain("Delete Groq key");
+      expect(inputs(html)).toHaveLength(1); // OpenRouter's
+      expect(html).not.toContain("until you add your");
+      expect(html).not.toContain("Save it again");
+    }
+    expect(render(view([entry("OpenRouter", SAVED), entry("Groq", SAVED, { needed: false })]), { confirming: "Groq" })).not.toContain("stay blocked");
+    const only = render(view([entry("Groq", SAVED, { needed: false })]));
+    expect(only).toContain("No keys to add");
+    expect(only).toContain("Delete Groq key");
+    // Once deleted it is no longer listed, but the result is still announced.
+    for (const over of [{}, { mode: "operator", canSave: false }, { blocked: "bedrock" }] as Partial<KeysView>[]) {
+      const after = render(view([], over), { note: changeNote("Groq", "delete", true, "ok") });
+      expect(after).toContain("Groq key deleted.");
+      expect(inputs(after)).toEqual([]);
+    }
   });
 
   it("asks before deleting", () => {

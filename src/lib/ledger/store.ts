@@ -147,13 +147,23 @@ export interface ReviewJob {
   baseSha: string;
 }
 
+/** no_ai_key: the job waits for its repository's keys. pr_moved: GitHub no longer shows its revision in an open PR. */
+export type ReviewJobNote = "no_ai_key" | "pr_moved";
+
 /** The review queue and the daily review budget (T-008b). */
 export interface ReviewQueue {
-  /** Queues a review of the revision (at most one job per revision, ever); returns the job id. */
+  /**
+   * Queues a review of the revision, which the caller has just seen open; returns the job id. At most one job per
+   * revision, ever: one that ended without a final answer while its PR was closed or moved is queued again.
+   */
   enqueueReview(revisionId: number): Promise<number>;
+  /** Leases due jobs, the one due first first. Jobs that wait for AI keys come after all others (T-029). */
   takeReviewJobs(now: Date, leaseUntil: Date, limit: number): Promise<ReviewJob[]>;
-  /** Records the outcome only if the caller still holds the lease. */
-  finishReviewJob(job: ReviewJob, attempts: number, outcome: JobOutcome): Promise<"done" | "retry" | "dead" | "lost">;
+  /**
+   * Records the outcome only if the caller still holds the lease. If one of the repository's keys was saved during
+   * the run and there is no final answer yet, the job is due again at once, with all its attempts: "retry".
+   */
+  finishReviewJob(job: ReviewJob, attempts: number, outcome: JobOutcome, note?: ReviewJobNote): Promise<"done" | "retry" | "dead" | "lost">;
   /** Reserves `amountUsd` of the installation's spend on `day` (YYYY-MM-DD) if it stays within `capUsd`. */
   reserveReviewBudget(installationId: number, day: string, amountUsd: number, capUsd: number): Promise<boolean>;
   /** Releases a reservation and records the actual cost. */
@@ -181,10 +191,16 @@ export interface RepoId {
 /** Repositories' own AI keys (T-029), always encrypted: see ai-keys/vault.ts. */
 export interface AiKeyStore {
   aiKeys(repo: RepoId): Promise<{ service: string; sealed: string; savedAt: string }[]>;
-  /** Saves or replaces the repository's key for one service. */
+  /**
+   * Saves or replaces the repository's key for one service, and in the same step makes the review jobs it may
+   * unblock due now with 0 attempts: those of open PRs' current revisions without a final answer. A running job
+   * keeps its lease and runs again after it.
+   */
   saveAiKey(repo: RepoId, service: string, sealed: string): Promise<void>;
   /** Deleting a key that isn't there is fine. */
   deleteAiKey(repo: RepoId, service: string): Promise<void>;
+  /** Deletes every key of an installation that no longer exists. */
+  deleteInstallationKeys(githubInstallationId: number): Promise<void>;
 }
 
 export interface LedgerStore extends GateLedger, ReviewQueue, AiKeyStore {
@@ -202,6 +218,8 @@ export interface LedgerStore extends GateLedger, ReviewQueue, AiKeyStore {
   enqueueRechecks(before: Date, limit: number): Promise<number>;
   /** Records that GitHub shows the PR closed, so it is no longer re-checked. syncRevision opens it again. */
   closePull(githubInstallationId: number, githubRepoId: number, prNumber: number): Promise<void>;
+  /** The PR was closed: once enqueueReview sees its current revision open again, a job that ended without a final answer runs again. closePull does this too. */
+  requeueOnOpen(githubInstallationId: number, githubRepoId: number, prNumber: number): Promise<void>;
   /**
    * Leases pending jobs that are due and not leased (or whose lease has
    * expired), only `ids` when given. A parallel run skips them.
@@ -395,7 +413,30 @@ export class MemoryLedgerStore implements LedgerStore {
   }
 
   async saveAiKey(repo: RepoId, service: string, sealed: string) {
-    this.keys.set(`${repo.githubInstallationId}:${repo.githubRepoId}:${service}`, { service, sealed, savedAt: this.clock().toISOString() });
+    const prefix = `${repo.githubInstallationId}:${repo.githubRepoId}:`;
+    this.keys.set(prefix + service, { service, sealed, savedAt: this.clock().toISOString() });
+    const current = [...this.prs].filter(([k, pr]) => k.startsWith(prefix) && !pr.closed).map(([, pr]) => pr.currentRevision);
+    for (const j of this.reviewJobs) {
+      if (!current.includes(j.revisionId) || !this.unanswered(j.revisionId, j.status)) continue;
+      if (j.leaseToken) Object.assign(j, { rerun: true, attempts: 0, waitsForKeys: false, requeueOnOpen: false });
+      else this.requeue(j);
+    }
+  }
+
+  /** Like limpid_review_unanswered: whether running the job again could still change something. */
+  private unanswered(revisionId: number, status: "pending" | "retry" | "done" | "dead") {
+    const reviews = this.evidence.filter((e) => e.revisionId === revisionId && e.kind === "model_review" && e.counts);
+    if (reviews.some((e) => e.status === "fail" || (e.status === "error" && isMarked(e.findings, "invalidReply")))) return false;
+    const latest = new Map(reviews.sort((a, b) => a.attemptNum - b.attemptNum).map((e) => [e.source, e.status]));
+    return status !== "done" || latest.size === 0 || [...latest.values()].some((s) => s !== "pass");
+  }
+
+  private requeue(j: MemoryLedgerStore["reviewJobs"][number]) {
+    Object.assign(j, { status: "pending", attempts: 0, nextAttemptAt: this.clock(), waitsForKeys: false, rerun: false, requeueOnOpen: false });
+  }
+
+  async deleteInstallationKeys(githubInstallationId: number) {
+    for (const k of this.keys.keys()) if (k.startsWith(`${githubInstallationId}:`)) this.keys.delete(k);
   }
 
   async deleteAiKey(repo: RepoId, service: string) {
@@ -449,6 +490,10 @@ export class MemoryLedgerStore implements LedgerStore {
     leaseToken: string | null;
     lastError: string | null;
     reservation?: { id: string; usd: number; key: string } | null;
+    /** The columns of the same names, see 20261231020000_review_queue_waits.sql. */
+    waitsForKeys?: boolean;
+    rerun?: boolean;
+    requeueOnOpen?: boolean;
   }[] = [];
   spend = new Map<string, { overage?: boolean; costUsd: number; reservedUsd: number; reviews: number }>();
   /** The installation row id per GitHub installation id, as Postgres assigns them. */
@@ -456,7 +501,11 @@ export class MemoryLedgerStore implements LedgerStore {
 
   async enqueueReview(revisionId: number) {
     const existing = this.reviewJobs.find((j) => j.revisionId === revisionId);
-    if (existing) return existing.id;
+    if (existing) {
+      if (existing.requeueOnOpen && existing.status !== "pending" && this.unanswered(revisionId, existing.status)) this.requeue(existing);
+      existing.requeueOnOpen = false;
+      return existing.id;
+    }
     const id = this.nextRow++;
     this.reviewJobs.push({ id, revisionId, status: "pending", attempts: 0, nextAttemptAt: new Date(0), leaseUntil: null, leaseToken: null, lastError: null });
     return id;
@@ -465,11 +514,12 @@ export class MemoryLedgerStore implements LedgerStore {
   async takeReviewJobs(now: Date, leaseUntil: Date, limit: number): Promise<ReviewJob[]> {
     const due = this.reviewJobs
       .filter((j) => j.status === "pending" && j.nextAttemptAt <= now && (!j.leaseUntil || j.leaseUntil <= now))
-      .sort((a, b) => a.id - b.id)
+      .sort((a, b) => Number(a.waitsForKeys ?? false) - Number(b.waitsForKeys ?? false) || a.nextAttemptAt.getTime() - b.nextAttemptAt.getTime() || a.id - b.id)
       .slice(0, limit);
     return due.map((j) => {
       j.leaseUntil = leaseUntil;
       j.leaseToken = randomUUID();
+      j.rerun = false;
       const rev = this.revisions.find((r) => r.id === j.revisionId)!;
       if (!this.installationIds.has(rev.githubInstallationId)) this.installationIds.set(rev.githubInstallationId, this.installationIds.size + 1);
       const [owner, repo] = rev.fullName.split("/");
@@ -490,11 +540,19 @@ export class MemoryLedgerStore implements LedgerStore {
     });
   }
 
-  async finishReviewJob(job: ReviewJob, attempts: number, outcome: JobOutcome) {
+  async finishReviewJob(job: ReviewJob, attempts: number, outcome: JobOutcome, note?: ReviewJobNote) {
     const j = this.reviewJobs.find((x) => x.id === job.id);
     if (!j || j.status !== "pending" || j.leaseToken !== job.leaseToken) return "lost" as const;
     j.leaseUntil = null;
     j.leaseToken = null;
+    if (j.rerun && note !== "pr_moved" && this.unanswered(j.revisionId, outcome === "done" ? "done" : "retry")) {
+      j.lastError = outcome === "done" ? null : clip("dead" in outcome ? outcome.dead : outcome.error);
+      this.requeue(j);
+      return "retry" as const;
+    }
+    j.rerun = false;
+    j.waitsForKeys = note === "no_ai_key";
+    if (note === "pr_moved") j.requeueOnOpen = true;
     j.attempts = attempts;
     if (outcome === "done") {
       j.status = "done";
@@ -631,7 +689,15 @@ export class MemoryLedgerStore implements LedgerStore {
 
   async closePull(githubInstallationId: number, githubRepoId: number, prNumber: number) {
     const pr = this.prs.get(`${githubInstallationId}:${githubRepoId}:${prNumber}`);
-    if (pr) pr.closed = true;
+    if (!pr) return;
+    pr.closed = true;
+    await this.requeueOnOpen(githubInstallationId, githubRepoId, prNumber);
+  }
+
+  async requeueOnOpen(githubInstallationId: number, githubRepoId: number, prNumber: number) {
+    const pr = this.prs.get(`${githubInstallationId}:${githubRepoId}:${prNumber}`);
+    const job = pr && this.reviewJobs.find((j) => j.revisionId === pr.currentRevision);
+    if (job) job.requeueOnOpen = true;
   }
 
   async takeDue(now: Date, leaseUntil: Date, limit: number, ids?: number[]) {
@@ -752,6 +818,11 @@ export class PostgresLedgerStore implements LedgerStore {
     const { data, error } = await this.db.rpc("limpid_enqueue_rechecks", { p_before: before.toISOString(), p_limit: limit });
     check(error, "enqueue re-checks");
     return Number(data);
+  }
+
+  async requeueOnOpen(githubInstallationId: number, githubRepoId: number, prNumber: number) {
+    const { error } = await this.db.rpc("limpid_requeue_on_open", { p_installation: githubInstallationId, p_github_repo: githubRepoId, p_pr: prNumber });
+    check(error, "mark a pull request's review for another run");
   }
 
   async closePull(githubInstallationId: number, githubRepoId: number, prNumber: number) {
@@ -911,6 +982,11 @@ export class PostgresLedgerStore implements LedgerStore {
     check(error, "delete AI key");
   }
 
+  async deleteInstallationKeys(githubInstallationId: number) {
+    const { error } = await this.db.from("repo_ai_keys").delete().eq("github_installation_id", githubInstallationId);
+    check(error, "delete an installation's AI keys");
+  }
+
   private async markedReviews(revisionId: number, mark: "invalidReply" | "noAiKey") {
     const { data, error } = await this.db.from("evidence").select("source, attempt_num, findings").eq("revision_id", revisionId).eq("kind", "model_review").eq("status", "error");
     check(error, "read model reviews");
@@ -981,11 +1057,10 @@ export class PostgresLedgerStore implements LedgerStore {
           headSha: r.head_sha as string,
           baseSha: r.base_sha as string,
         };
-      })
-      .sort((a, b) => a.id - b.id);
+      });
   }
 
-  async finishReviewJob(job: ReviewJob, attempts: number, outcome: JobOutcome) {
+  async finishReviewJob(job: ReviewJob, attempts: number, outcome: JobOutcome, note?: ReviewJobNote) {
     const { data, error } = await this.db.rpc("limpid_finish_review_job", {
       p_id: job.id,
       p_token: job.leaseToken,
@@ -993,6 +1068,7 @@ export class PostgresLedgerStore implements LedgerStore {
       p_outcome: outcome === "done" ? "done" : "dead" in outcome ? "dead" : "retry",
       p_retry_at: outcome !== "done" && "retryAt" in outcome ? outcome.retryAt.toISOString() : null,
       p_error: outcome === "done" ? null : clip("dead" in outcome ? outcome.dead : outcome.error),
+      p_note: note ?? null,
     });
     check(error, "finish review job");
     return data as "done" | "retry" | "dead" | "lost";

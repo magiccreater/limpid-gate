@@ -50,10 +50,10 @@ afterEach(() => {
 
 describe("managing AI keys (T-029)", () => {
   it("AC-296: an admin sees what is needed, saves, replaces and deletes", async () => {
-    const empty = { mode: "own", canSave: true, blocked: null, services: [{ service: "OpenRouter", savedAt: null }, { service: "Groq", savedAt: null }] };
+    const empty = { mode: "own", canSave: true, blocked: null, services: ["OpenRouter", "Groq"].map((service) => ({ service, savedAt: null, needed: true, usable: false })) };
     expect(await call("GET")).toEqual({ status: 200, body: empty });
     store.clock = () => new Date("2026-12-31T01:00:00Z");
-    expect(await save("Groq", ` ${KEY}\n`)).toEqual({ status: 200, body: { ...empty, services: [empty.services[0], { service: "Groq", savedAt: "2026-12-31T01:00:00.000Z" }] } });
+    expect(await save("Groq", ` ${KEY}\n`)).toEqual({ status: 200, body: { ...empty, services: [empty.services[0], { service: "Groq", savedAt: "2026-12-31T01:00:00.000Z", needed: true, usable: true }] } });
     const [row] = await store.aiKeys(repo);
     expect(row.sealed).not.toContain(KEY);
     expect(unsealKey(master, repo, "Groq", row.sealed)).toBe(KEY); // trimmed
@@ -152,9 +152,30 @@ describe("managing AI keys (T-029)", () => {
     expect(store.keys.size).toBe(0);
   });
 
-  it("AC-294: a value that doesn't open is shown as missing", async () => {
+  it("AC-294, AC-303: a value that doesn't open is shown as stored but unusable, and can be deleted", async () => {
     await store.saveAiKey(repo, "Groq", sealKey(randomBytes(32), repo, "Groq", KEY));
-    expect((await call("GET")).body.services[1]).toEqual({ service: "Groq", savedAt: null });
+    expect((await call("GET")).body.services[1]).toEqual({ service: "Groq", savedAt: expect.any(String), needed: true, usable: false });
+    expect((await call("DELETE", { service: "Groq" })).body.services[1]).toEqual({ service: "Groq", savedAt: null, needed: true, usable: false });
+    expect(store.keys.size).toBe(0);
+  });
+
+  it("AC-303: a stored key the reviewers no longer need is listed until it is deleted, in every mode", async () => {
+    const NOVA = "apac.amazon.nova-pro-v1:0";
+    const views: [Partial<AiKeysDeps>, object][] = [
+      [{ modelIds: [NEMOTRON] }, { mode: "own", blocked: null }],
+      [{ modelIds: [NOVA] }, { mode: "own", blocked: "bedrock" }],
+      [{ modelIds: [] }, { mode: "own", blocked: null }],
+      [{ modelIds: [NEMOTRON], operators: new Set([42]) }, { mode: "operator" }],
+    ];
+    for (const [over, expected] of views) {
+      await save();
+      const { body } = await call("GET", undefined, over);
+      expect(body).toMatchObject(expected);
+      expect(body.services.find((s: { service: string }) => s.service === "Groq")).toEqual({ service: "Groq", savedAt: expect.any(String), needed: false, usable: true });
+      const after = (await call("DELETE", { service: "Groq" }, over)).body.services;
+      expect(after.map((s: { service: string }) => s.service)).not.toContain("Groq");
+      expect(store.keys.size).toBe(0);
+    }
   });
 
   it("AC-297: a failing database or a bad setting is a plain 502", async () => {

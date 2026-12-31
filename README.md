@@ -167,11 +167,11 @@ It saves the App's credentials to `.secrets/github-app.json` (mode 600, git-igno
 | `LIMPID_REVIEW_DAILY_CAP_USD` | The most each installation may spend on model reviews a day, in USD. Default `1` |
 | `OPENROUTER_API_KEY`, `GROQ_API_KEY` | The operator's own keys for `openrouter/...` and `groq/...` reviewers. Used only for the installations listed in the next row |
 | `LIMPID_OPERATOR_INSTALLATIONS` | Comma-separated GitHub installation ids that may use the operator's keys and Bedrock (below). Unset means nobody |
-| `LIMPID_KEY_ENCRYPTION_KEY` | Secret that encrypts the keys other repositories save: 32 bytes in base64, from `openssl rand -base64 32`. Without it nobody can save or use their own keys. **If you lose or change it, every saved key becomes unusable** and has to be saved again |
+| `LIMPID_KEY_ENCRYPTION_KEY` | Secret that encrypts the keys other repositories save: 32 bytes in base64, from `openssl rand -base64 32`. Without it nobody can save or use their own keys. **If you lose or change it, every saved key becomes unusable** and has to be saved again; the settings page says so for each one |
 
 #### Whose AI keys are used
 
-The operator is whoever runs the server. The operator's keys and Bedrock review **only** the installations listed in `LIMPID_OPERATOR_INSTALLATIONS`. Every other repository brings its own OpenRouter and Groq keys, saved by a repository admin at `/settings/<owner>/<repo>`. They are stored encrypted and never shown again. A repository with a key missing never falls back to the operator's: its AI reviews don't run and the gate stays closed. Bedrock reviewers work only for listed installations.
+The operator is whoever runs the server. The operator's keys and Bedrock review **only** the installations listed in `LIMPID_OPERATOR_INSTALLATIONS`. Every other repository brings its own OpenRouter and Groq keys, saved by a repository admin at `/settings/<owner>/<repo>`. They are stored encrypted and never shown again. Uninstalling the App deletes them. Saving a key puts the repository's waiting reviews back in the queue, but one can take an hour or more to start. A repository with a key missing never falls back to the operator's: its AI reviews don't run and the gate stays closed. Bedrock reviewers work only for listed installations.
 
 **This applies to your own repositories too**: list your installation id, or save keys for each repository. To find the id, open **Settings → Applications → Installed GitHub Apps** on GitHub (for an organization, **Settings → GitHub Apps** in the organization) and choose **Configure** next to your App. The id is the number at the end of the page's address, `.../settings/installations/<id>`.
 
